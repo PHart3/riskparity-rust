@@ -57,7 +57,8 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 		let idx : usize = if m >= n { m * (m + 1) / 2 + n } else { n * (n + 1) / 2 + m };
 		risk_weights_rows[m] += (weights[n] - weights_old[n]) * risk[idx];
 	    }
-	    portfolio_var += var[n] * (weights_old[n].powi(2) - weights[n].powi(2)) + 2.0 * (weights[n] * risk_weights_rows[n] - weights_old[n] * risk_weight_old);
+	    portfolio_var += var[n] * (weights_old[n].powi(2) - weights[n].powi(2)) +
+		2.0 * (weights[n] * risk_weights_rows[n] - weights_old[n] * risk_weight_old);
 	}
 	obj_new = 0.5 * portfolio_var - (0..dim).map(|n| budget[n] * weights[n].ln()).sum::<f64>();
 
@@ -136,7 +137,8 @@ use std::num::ParseFloatError;
 pub fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
     let mut rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').from_path(budget_path);
     let budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
-	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
+	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
+	collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
     if budget.is_empty() {
 	panic!("you have not provided any budget data");
     }
@@ -156,7 +158,8 @@ pub fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector
     let mut risk_matrix : SymMatrix = Vec::with_capacity(budget.len() * (budget.len() + 1) / 2);
     for (n, row_result) in rdr?.records().enumerate() {
 	let row : Vector = row_result?.into_iter().
-	    map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
+	    map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
+	    collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
 	assert_eq!(row.len(), n + 1, "row {} has {} elements but should have {}", n, row.len(), n + 1);
 	risk_matrix.extend(row);
 	risk_len += 1;
