@@ -17,7 +17,7 @@ const TOL_O: f64 = 1e-10;
 const TOL_G: f64 = 1e-8;
 const TOL_G_STAG: f64 = 1e-6;
 
-fn ccd_riskparity(risk: &Vector, budget: &Vector) -> Vector {
+fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
     let dim = budget.len();
     // extract variances from risk matrix
     let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();
