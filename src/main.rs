@@ -17,6 +17,7 @@ const TOL_O: f64 = 1e-10;
 const TOL_G: f64 = 1e-8;
 const TOL_G_STAG: f64 = 1e-6;
 
+// returns the unnormalized weights of a risk-parity portfolio
 fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
     let dim = budget.len();
     // extract variances from risk matrix
@@ -66,12 +67,7 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	let grad_accuracy : f64 = (0..dim).map(|n| (weights[n] * risk_weights_rows[n] - budget[n]).abs()).max_by(|a, b| a.total_cmp(b)).
 	    expect("dim is zero");
 	if grad_accuracy < TOL_G {
-	    let scale = weights.iter().sum::<f64>();
-	    for w in weights.iter_mut() {
-		*w /= scale; 
-	    }
 	    println!("ccd successfully converged");
-	    println!("returned weights: {:#?}", weights);
 	    return weights;
 	}
 	
@@ -88,13 +84,8 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	if weights_max_change / weights_old_max < TOL_W && obj_max_change / obj_old_max < TOL_O {
 	    stag += 1 ;
 	    if stag >= STAG && grad_accuracy < TOL_G_STAG {
-		let scale = weights_best_found.iter().sum::<f64>();
-		for w in weights_best_found.iter_mut() {
-		    *w /= scale;
-		}
 		println!("ccd stagnated near the optimal point, with peak accuracy {:.3e}", grad_accuracy_best_found);
-		println!("most accurate weights found: {:#?}", weights_best_found);
-		return weights_best_found
+		return weights_best_found;
 	    }
 	} else {
 	    stag = 0;
@@ -102,75 +93,137 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 
 	// return if iteration limit is reached
 	if count == TOTAL_STEPS {
-	    let scale = weights_best_found.iter().sum::<f64>();
-	    for w in weights_best_found.iter_mut() {
-		*w /= scale;
-	    }
 	    println!("ccd failed to converge with peak accuracy {:.3e}", grad_accuracy_best_found);
-	    println!("most accurate weights found: {:#?}", weights_best_found);
 	    return weights_best_found;
 	}
     }
 }
 
-use std::fs;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    // the user supplies a positive risk budget for each asset
-    let budget_path = format!("{}/input/budget.csv", manifest_dir);
-    // the user supplies the lower part of a symmetric risk matrix as a list of its rows
-    let risk_path = format!("{}/input/risk_matrix.csv", manifest_dir);
-    // compute portfolio weights
-    let weights : Vector = solve_from_csv(&budget_path, &risk_path)?;
-    let weights_data = weights.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") + "\n";
-    let output_dir = format!("{}/output", manifest_dir);
-    fs::create_dir_all(&output_dir)?;
-    let output_path = format!("{}/computed_weights.csv", output_dir);
-    fs::write(&output_path, weights_data)?;
-    Ok(())
-}
-
-use csv::ReaderBuilder;
-use std::num::ParseFloatError;
-
-pub fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
-    let mut rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').from_path(budget_path);
-    let budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
-	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
-	collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
-    if budget.is_empty() {
-	panic!("you have not provided any budget data");
-    }
-    let mut sum : f64 = 0.0;
-    for b in &budget {
-	assert!(*b > 0.0, "every budget entry must be positive");
-	sum += *b;
-	if sum > 1.0 {
-	    panic!("budget sums to greater than 1");
+// runs stochastic gate on budget vector and computes active asset indices
+pub fn budget_clipper(budget: &Vector, noise: &Vector, params: &Vector) -> (Vector, Vec<usize>) {
+    let (mut clipped_budget, mut active) = (Vec::with_capacity(budget.len()), Vec::new());
+    for (i, b) in budget.iter().enumerate() {
+	let b_clipped = b * ((noise[i] + params[i]).max(0.0)).min(1.0)
+	clipped_budget.push(b_clipped);
+	if b_clipped > 0.0 {
+	    active.push(i);
 	}
     }
-    let diff : f64 = (1.0 - sum).abs();
-    assert!(diff <= TOL_O || diff <= TOL_W * sum.abs().max(1.0), "budget does not sum to 1");
-    
-    rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').trim(csv::Trim::All).flexible(true).from_path(risk_path);
-    let mut risk_len = 0;
-    let mut risk_matrix : SymMatrix = Vec::with_capacity(budget.len() * (budget.len() + 1) / 2);
-    for (n, row_result) in rdr?.records().enumerate() {
-	let row : Vector = row_result?.into_iter().
-	    map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
-	    collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
-	assert_eq!(row.len(), n + 1, "row {} has {} elements but should have {}", n, row.len(), n + 1);
-	risk_matrix.extend(row);
-	risk_len += 1;
-    }
-    assert_eq!(budget.len(), risk_len, "budget vector has dim {}, while risk matrix has dim {}", budget.len(), risk_len);
-    
-    println!("running ccd_riskparity...");
-    Ok(ccd_riskparity(&risk_matrix, &budget))
 }
 
-// testing
-#[cfg(test)]
-#[path = "tests.rs"]
-mod tests;
+const WINDOW_SIZE: usize = 30;
+const TIME_STEPS: usize = 150;
+const TOTAL_OBS: usize = TIME_STEPS + WINDOW_SIZE;
+
+// given full matrix of historical returns, computes the risk matrix relative to the given time step
+// also returns the current returns of the active assets
+pub fn riskpar_portfolio(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_iter: usize) -> (SymMatrix, Vector) {
+    assert!(time_iter > 0);
+    time_step = time_iter - 1;
+    
+    // compute active part of returns matrix at the given time step, looking back WINDOW_SIZE points in time
+    let mut returns_active : Matrix = Vec::with_capacity(budget.len() * WINDOW_SIZE);
+    for i in active {
+	returns_active.extend_from_slice(&returns[*i * TOTAL_OBS + time_step + 1..*i * TOTAL_OBS + time_step + 1 + WINDOW_SIZE]);
+    }
+    
+    assert_eq!(returns_active.len() % WINDOW_SIZE, 0);
+    let ret_len = returns_active.len() / WINDOW_SIZE;
+    assert_eq!(budget.len(), ret_len);
+
+    // store the returns at the current time step for the active assets
+    let returns_active_current : Vector = (0..ret_len).iter().map(|i| returns_active[i * WINDOW_SIZE + time_step]).collect();
+
+    // compute centered returns for the active assets
+    for col in returns_active.chunks_exact_mut(WINDOW_SIZE) {
+	let mean = col.iter().sum::<f64>() / WINDOW_SIZE as f64;
+	col.iter_mut().for_each(|v| *v -= mean);
+    }
+
+    // compute risk matrix
+    let mut risk : SymMatrix = Vec::with_capacity((ret_len * (ret_len + 1)) / 2);
+    let (gram, trace_gram) = matrix_gram_trace(returns_active, WINDOW_SIZE);
+    assert!(trace_gram > 0.0);
+    let gram_frob = frob_normsqd_sym(&gram, ret_len);
+    let delta = (gram_frob - trace_gram.powi(2) / (ret_len as f64)) / (WINDOW_SIZE.pow(2) as f64);
+    let quart_sum: f64 = (0..WINDOW_SIZE).map(|t| {
+	let norm_sqd: f64 = returns_active.chunks_exact(WINDOW_SIZE).map(|ret| ret[t].powi(2)).sum();
+        norm_sqd.powi(2)
+    }).sum();
+    let beta = quart_sum / (WINDOW_SIZE.pow(2) as f64) - gram_frob / (WINDOW_SIZE.pow(3) as f64);
+    let eta_cov = if delta <= f64::EPSILON {
+	1.0
+    } else {
+	(beta / delta).min(1.0)
+    };
+    let scale_c = 1.0 - eta_cov;
+    let tr_avg_scaled = trace_gram / ((WINDOW_SIZE * ret_len) as f64);
+    let alph = eta_cov * tr_avg_scaled;
+    // Ledoit-Wolf shrinkage
+    let obs = WINDOW_SIZE as f64;
+    let mut idx = 0;
+    for i in 0..ret_len {
+	for _ in 0..i {
+	    risk.push(scale_c * (gram[idx] / obs));
+	    idx += 1;
+	}
+	risk.push(scale_c * (gram[idx] / obs) + alph);
+	idx += 1;
+    }
+
+    (risk, returns_active_current)
+}
+
+// computes the mean and standard deviation of the portfolio from the historical returns and risk budget vector
+// also returns the list of adjoint vectors to be used for backpropagation of the Sharpe ratio
+pub fn sharpe_values(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &Vector) -> (f64, f64, Matrix) {
+    let mut mean : f64 = 0.0;
+    let mut variance : f64 = 0.0;
+
+    let mut weights_ratios : Vec<Vec<f64>> = Vector::with_capacity(TIME_STEPS);
+    let mut scales : Vector = Vec::with_capacity(TIME_STEPS);
+
+    let mut actives : Vec<Vec<usize>> = Vec::with_capacity(TIME_STEPS);
+    let mut profits : Vector = Vec::with_capacity(TIME_STEPS);
+    
+    for t in 1..=TIME_STEPS {
+	let budget : Vector = budget_nn(theta, gamma, t);
+	let (clipped_budget, active) = budget_clipper(&budget, noise, gamma);
+	actives.push(active.clone());
+	let (mut risk, mut returns) = riskpar_portfolio(&clipped_budget, &active, returns, t);
+	let weights = ccd_riskparity(&risk, &clipped_budget);
+	let scale = weights.iter().sum::<f64>();
+	scales.push(scale);
+	for n in 0..active.len() {
+	    risk[(n * n + 3 * n) / 2] += clipped_budget[n] / weights[n].powi(2);
+	}
+	let profit = dot_prod(&weights, &returns);
+	profits.push(profit);
+	for r in returns.iter_mut() {
+	    *r -= profit;
+	}
+	let risk_solve : Vector = solve_sym(&risk, &returns);
+	// each column of weights_ratios corresponds to a time step, each row corresponds to an active asset
+	weights_ratios.push((0..active.len()).iter().map(|n| risk_solve[n] / weights[n]).collect());
+	// Welford's method for online variance computation
+	let delta = profit - mean;
+	mean += delta / (t as f64);
+	variance += delta * (profit - mean);
+    }
+    variance /= TIME_STEPS as f64;
+    std_dev = variance.sqrt();
+    let mut adjoints : Matrix = Vector::with_capacity(budget.len() * TIME_STEPS);
+    for n in 0..budget.len() {
+	for t in 0..TIME_STEPS {
+	    if let Some(pos) = actives[t].iter().position(|&x| x == n) {
+		let quot : f64 = (1.0 - mean * (profits[t] - mean) / std_dev) / (std_dev * scales[t] * TIME_STEPS as f64);
+		adjoints.push(quot * weights_ratios[t][pos]);
+	    } else {
+		adjoints.push(0.0);
+	    }
+	}
+    }
+    (mean, std_dev, adjoints)
+}
+
+const GRADIENT_STEPS: usize = 10;
