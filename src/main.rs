@@ -99,16 +99,10 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
     }
 }
 
-// runs stochastic gate on budget vector and computes active asset indices
-pub fn budget_clipper(budget: &Vector, noise: &Vector, params: &Vector) -> (Vector, Vec<usize>) {
-    let (mut clipped_budget, mut active) = (Vec::with_capacity(budget.len()), Vec::new());
-    for (i, b) in budget.iter().enumerate() {
-	let b_clipped = b * ((noise[i] + params[i]).max(0.0)).min(1.0)
-	clipped_budget.push(b_clipped);
-	if b_clipped > 0.0 {
-	    active.push(i);
-	}
-    }
+// runs stochastic gate on budget vector
+pub fn budget_clipper(budget: &Tensor, noise: &Tensor, params: &Tensor) -> candle_core::Result<Tensor> {
+    let gates = params.add(noise)?.clamp(0.0, 1.0)?;
+    budget.mul(&gates)
 }
 
 const WINDOW_SIZE: usize = 30;
@@ -128,11 +122,11 @@ pub fn riskpar_portfolio(budget: &Vector, active: &Vec<usize>, returns: &Matrix,
     }
     
     assert_eq!(returns_active.len() % WINDOW_SIZE, 0);
-    let ret_len = returns_active.len() / WINDOW_SIZE;
-    assert_eq!(budget.len(), ret_len);
+    let dim_asset = returns_active.len() / WINDOW_SIZE;
+    assert_eq!(budget.len(), dim_asset);
 
     // store the returns at the current time step for the active assets
-    let returns_active_current : Vector = (0..ret_len).iter().map(|i| returns_active[i * WINDOW_SIZE + time_step]).collect();
+    let returns_active_current : Vector = (0..dim_asset).iter().map(|i| returns_active[i * WINDOW_SIZE + time_step]).collect();
 
     // compute centered returns for the active assets
     for col in returns_active.chunks_exact_mut(WINDOW_SIZE) {
@@ -141,11 +135,11 @@ pub fn riskpar_portfolio(budget: &Vector, active: &Vec<usize>, returns: &Matrix,
     }
 
     // compute risk matrix
-    let mut risk : SymMatrix = Vec::with_capacity((ret_len * (ret_len + 1)) / 2);
+    let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
     let (gram, trace_gram) = matrix_gram_trace(returns_active, WINDOW_SIZE);
     assert!(trace_gram > 0.0);
-    let gram_frob = frob_normsqd_sym(&gram, ret_len);
-    let delta = (gram_frob - trace_gram.powi(2) / (ret_len as f64)) / (WINDOW_SIZE.pow(2) as f64);
+    let gram_frob = frob_normsqd_sym(&gram, dim_asset);
+    let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (WINDOW_SIZE.pow(2) as f64);
     let quart_sum: f64 = (0..WINDOW_SIZE).map(|t| {
 	let norm_sqd: f64 = returns_active.chunks_exact(WINDOW_SIZE).map(|ret| ret[t].powi(2)).sum();
         norm_sqd.powi(2)
@@ -157,12 +151,12 @@ pub fn riskpar_portfolio(budget: &Vector, active: &Vec<usize>, returns: &Matrix,
 	(beta / delta).min(1.0)
     };
     let scale_c = 1.0 - eta_cov;
-    let tr_avg_scaled = trace_gram / ((WINDOW_SIZE * ret_len) as f64);
+    let tr_avg_scaled = trace_gram / ((WINDOW_SIZE * dim_asset) as f64);
     let alph = eta_cov * tr_avg_scaled;
     // Ledoit-Wolf shrinkage
     let obs = WINDOW_SIZE as f64;
     let mut idx = 0;
-    for i in 0..ret_len {
+    for i in 0..dim_asset {
 	for _ in 0..i {
 	    risk.push(scale_c * (gram[idx] / obs));
 	    idx += 1;
@@ -176,7 +170,8 @@ pub fn riskpar_portfolio(budget: &Vector, active: &Vec<usize>, returns: &Matrix,
 
 // computes the mean and standard deviation of the portfolio from the historical returns and risk budget vector
 // also returns the list of adjoint vectors to be used for backpropagation of the Sharpe ratio
-pub fn sharpe_values(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &Vector) -> (f64, f64, Matrix) {
+// and the clipped budget vectors for each time step
+pub fn sharpe_values(returns: &Matrix, theta: &Tensor, gamma: &Tensor, noise: &Tensor) -> (f64, f64, Tensor, Tensor) {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -185,11 +180,18 @@ pub fn sharpe_values(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &V
 
     let mut actives : Vec<Vec<usize>> = Vec::with_capacity(TIME_STEPS);
     let mut profits : Vector = Vec::with_capacity(TIME_STEPS);
+
+    assert_eq!(returns.len() % TOTAL_OBS, 0);
+    let dim_asset = returns.len() / TOTAL_OBS;
+    let mut budget_tensors : Vec<Tensor> = Vec::with_capacity(TIME_STEPS);
     
     for t in 1..=TIME_STEPS {
-	let budget : Vector = budget_nn(theta, gamma, t);
-	let (clipped_budget, active) = budget_clipper(&budget, noise, gamma);
-	actives.push(active.clone());
+	let budget : Vector = budget_nn(theta, features, t);
+	let budget_tensor : Tensor = budget_clipper(&budget, noise, gamma);
+	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().expect("budget_clipper (from Candle) failed");
+	budget_tensors.push(budget_tensor);
+	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect(); 
+	clipped_budget.retain(|&b| b > 0.0);
 	let (mut risk, mut returns) = riskpar_portfolio(&clipped_budget, &active, returns, t);
 	let weights = ccd_riskparity(&risk, &clipped_budget);
 	let scale = weights.iter().sum::<f64>();
@@ -205,6 +207,7 @@ pub fn sharpe_values(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &V
 	let risk_solve : Vector = solve_sym(&risk, &returns);
 	// each column of weights_ratios corresponds to a time step, each row corresponds to an active asset
 	weights_ratios.push((0..active.len()).iter().map(|n| risk_solve[n] / weights[n]).collect());
+	actives.push(active);
 	// Welford's method for online variance computation
 	let delta = profit - mean;
 	mean += delta / (t as f64);
@@ -212,18 +215,23 @@ pub fn sharpe_values(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &V
     }
     variance /= TIME_STEPS as f64;
     std_dev = variance.sqrt();
-    let mut adjoints : Matrix = Vector::with_capacity(budget.len() * TIME_STEPS);
-    for n in 0..budget.len() {
-	for t in 0..TIME_STEPS {
-	    if let Some(pos) = actives[t].iter().position(|&x| x == n) {
-		let quot : f64 = (1.0 - mean * (profits[t] - mean) / std_dev) / (std_dev * scales[t] * TIME_STEPS as f64);
-		adjoints.push(quot * weights_ratios[t][pos]);
-	    } else {
-		adjoints.push(0.0);
-	    }
+    let n_assets = budget.len();
+    let mut adjoints : Matrix = vec![0.0; n_assets * TIME_STEPS];
+    for t in 0..TIME_STEPS {
+	// we assume variance is strictly positive
+	let quot : f64 = (1.0 - mean * (profits[t] - mean) / variance) / (std_dev * scales[t] * TIME_STEPS as f64);
+	for (i, &a) in actives[t].iter().enumerate() {
+	    adjoints[t * n_assets + a] = quot * weights_ratios[t][i];
 	}
     }
-    (mean, std_dev, adjoints)
+    let adjoint_tensor = Tensor::from_vec(adjoints, (TIME_STEPS, n_assets), &Device::Cpu).expect("adjoints_tensor creation failed");
+    let budget_tensor = Tensor::stack(&budget_tensors, 0).expect("budget_tensor creation failed");
+    (mean, std_dev, adjoint_tensor, budget_tensor)
 }
 
 const GRADIENT_STEPS: usize = 10;
+
+// performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
+pub fn risk_par_drl(returns: &Matrix, theta: &Vector, gamma: &Vector, noise: &Vector, step_size : f64) -> (Vector, f64) {
+    
+}
