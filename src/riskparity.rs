@@ -1,6 +1,6 @@
 // portfolio computation via cyclic coordinate descent (ccd)
 
-use crate::lin_alg::core::*;
+pub use crate::lin_alg::core::*;
 use crate::neural::*;
 
 /*
@@ -100,7 +100,7 @@ fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
     }
 }
 
-use candle_core::{DType, Device, Result, Tensor, Var};
+pub use candle_core::{DType, Device, Result, Tensor, Var};
 use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
 // runs stochastic gate on budget vector
