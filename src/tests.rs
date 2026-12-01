@@ -1,8 +1,48 @@
-// small test suite
+// small test suite for ccd
 
 use super::*;
 use std::fs;
 use tempfile::tempdir;
+use csv::ReaderBuilder;
+use std::num::ParseFloatError;
+
+pub fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
+    let mut rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').from_path(budget_path);
+    let budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
+	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
+	collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
+    if budget.is_empty() {
+	panic!("you have not provided any budget data");
+    }
+    let mut sum : f64 = 0.0;
+    for b in &budget {
+	assert!(*b > 0.0, "every budget entry must be positive");
+	sum += *b;
+	if sum > 1.0 {
+	    panic!("budget sums to greater than 1");
+	}
+    }
+    let diff : f64 = (1.0 - sum).abs();
+    assert!(diff <= TOL_O || diff <= TOL_W * sum.abs().max(1.0), "budget does not sum to 1");
+    
+    rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').trim(csv::Trim::All).flexible(true).from_path(risk_path);
+    let mut risk_len = 0;
+    let mut risk_matrix : SymMatrix = Vec::with_capacity(budget.len() * (budget.len() + 1) / 2);
+    for (n, row_result) in rdr?.records().enumerate() {
+	let row : Vector = row_result?.into_iter().
+	    map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
+	    collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
+	assert_eq!(row.len(), n + 1, "row {} has {} elements but should have {}", n, row.len(), n + 1);
+	risk_matrix.extend(row);
+	risk_len += 1;
+    }
+    assert_eq!(budget.len(), risk_len, "budget vector has dim {}, while risk matrix has dim {}", budget.len(), risk_len);
+    
+    println!("running ccd_riskparity...");
+    let result = ccd_riskparity(&risk_matrix, &budget);
+    let scale = result.iter().sum::<f64>();
+    Ok(result.iter().map(|x| x / scale).collect())
+}
 
 fn solve_test_case(risk: &[f64], budget: &[f64]) -> Vector {
     let dim = budget.len();

@@ -96,3 +96,8 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	}
     }
 }
+
+// testing
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
