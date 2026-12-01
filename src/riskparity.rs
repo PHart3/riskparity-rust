@@ -1,121 +1,57 @@
 // portfolio computation via cyclic coordinate descent (ccd)
 
 pub use crate::lin_alg::core::*;
+use crate::lin_alg::ldlt::*;
 use crate::neural::*;
-
-/*
-We compute the weights of a risk-parity portfolio from a given risk matrix and positive budget vector.
-The risk matrix is a covariance matrix, i.e., a Gram matrix R^TR with positive diagonal entries and R centered.
-Here, the columns of R represent the assets of the portfolio.
-To ensure theoretical convergence, we assume that Rx is nonzero for all x > 0.
-*/
-
-// maximum number of iterations to run
-const TOTAL_STEPS: usize = 5000;
-const STAG: usize = 20;
-const TOL_W: f64 = 1e-8;
-const TOL_O: f64 = 1e-10;
-const TOL_G: f64 = 1e-8;
-const TOL_G_STAG: f64 = 1e-6;
-
-// returns the unnormalized weights of a risk-parity portfolio
-fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
-    let dim = budget.len();
-    // extract variances from risk matrix
-    let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();
-    // initialize weights (dim will be positive here)
-    let mut weights : Vector = vec![1.0 / (dim as f64); dim];
-    let mut portfolio_var : f64 = quad_form(risk, &weights);
-    let mut risk_weights_rows = vec![0.0; dim];
-    for n in 0..dim {
-	let row_idx = (n * n + n) / 2;
-	for m in 0..=n {
-	    risk_weights_rows[n] += weights[m] * risk[row_idx + m];
-	}
-	for m in n + 1..dim {
-	    risk_weights_rows[n] += weights[m] * risk[(m * m + m) / 2 + n];
-	}
-    }
-    let mut obj_new : f64 = 0.5 * portfolio_var - (0..dim).map(|n| budget[n] * weights[n].ln()).sum::<f64>();
-    
-    // ccd
-    let (mut count, mut stag) = (0, 0);
-    let mut weights_best_found = Vec::with_capacity(dim);
-    let mut grad_accuracy_best_found = f64::INFINITY;
-    loop {
-	count += 1;
-
-	// perform one sweep
-	let weights_old : Vector = weights.clone();
-	let obj_old : f64 = obj_new; 
-	for n in 0..dim {
-	    weights[n] =
-		(-risk_weights_rows[n] +
-		 weights[n] * var[n] +
-		 ((risk_weights_rows[n] - weights[n] * var[n]).powi(2) + 4.0 * var[n] * budget[n]).sqrt()) /
-		(2.0 * var[n]);
-	    let risk_weight_old = risk_weights_rows[n];
-	    for m in 0..dim {
-		let idx : usize = if m >= n { m * (m + 1) / 2 + n } else { n * (n + 1) / 2 + m };
-		risk_weights_rows[m] += (weights[n] - weights_old[n]) * risk[idx];
-	    }
-	    portfolio_var += var[n] * (weights_old[n].powi(2) - weights[n].powi(2)) +
-		2.0 * (weights[n] * risk_weights_rows[n] - weights_old[n] * risk_weight_old);
-	}
-	obj_new = 0.5 * portfolio_var - (0..dim).map(|n| budget[n] * weights[n].ln()).sum::<f64>();
-
-	// check for convergence
-	let grad_accuracy : f64 = (0..dim).map(|n| (weights[n] * risk_weights_rows[n] - budget[n]).abs()).max_by(|a, b| a.total_cmp(b)).
-	    expect("dim is zero");
-	if grad_accuracy < TOL_G {
-	    println!("ccd successfully converged");
-	    return weights;
-	}
-	
-	if grad_accuracy < grad_accuracy_best_found {
-	    grad_accuracy_best_found = grad_accuracy;
-	    weights_best_found.clone_from(&weights);
-	}
-	
-	// detect stagnation
-	let weights_max_change = (0..dim).map(|n| (weights[n] - weights_old[n]).abs()).max_by(|a, b| a.total_cmp(b)).expect("dim is zero");
-	let weights_old_max = (weights_old.iter().map(|w| w.abs())).max_by(|a, b| a.total_cmp(b)).expect("dim is zero").max(1.0);
-	let obj_max_change = (obj_new - obj_old).abs();
-	let obj_old_max = obj_old.abs().max(1.0);
-	if weights_max_change / weights_old_max < TOL_W && obj_max_change / obj_old_max < TOL_O {
-	    stag += 1 ;
-	    if stag >= STAG && grad_accuracy < TOL_G_STAG {
-		println!("ccd stagnated near the optimal point, with peak accuracy {:.3e}", grad_accuracy_best_found);
-		return weights_best_found;
-	    }
-	} else {
-	    stag = 0;
-	}
-
-	// return if iteration limit is reached
-	if count == TOTAL_STEPS {
-	    println!("ccd failed to converge with peak accuracy {:.3e}", grad_accuracy_best_found);
-	    return weights_best_found;
-	}
-    }
-}
+use crate::ccd::ccd_riskparity;
 
 pub use candle_core::{DType, Device, Result, Tensor, Var};
 use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
-// runs stochastic gate on budget vector
-pub fn budget_clipper(budget: &Tensor, noise: &Tensor, params: &Tensor) -> Result<Tensor> {
-    let gates = params.add(noise)?.clamp(0.0, 1.0)?;
-    budget.mul(&gates)
-}
-
+// TODO: make these hyperparameters configurable by packging them into a struct
 const WINDOW_SIZE: usize = 30;
 const TIME_STEPS: usize = 150;
 const TOTAL_OBS: usize = TIME_STEPS + WINDOW_SIZE;
 
+// risk matrix computation using Ledoit-Wolf shrinkage
+#[inline]
+pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
+    let n_obs = returns.len() / dim_asset;
+    let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
+    let (gram, trace_gram) = matrix_gram_trace(returns, n_obs);
+    assert!(trace_gram > 0.0);
+    let gram_frob = frob_normsqd_sym(&gram, dim_asset);
+    let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
+    let quart_sum: f64 = (0..n_obs).map(|t| {
+	let norm_sqd: f64 = returns.chunks_exact(n_obs).map(|ret| ret[t].powi(2)).sum();
+        norm_sqd.powi(2)
+    }).sum();
+    let beta = quart_sum / (n_obs.pow(2) as f64) - gram_frob / (n_obs.pow(3) as f64);
+    let eta_cov = if delta <= f64::EPSILON {
+	1.0
+    } else {
+	(beta / delta).min(1.0)
+    };
+    let scale_c = 1.0 - eta_cov;
+    let tr_avg_scaled = trace_gram / ((n_obs * dim_asset) as f64);
+    let alph = eta_cov * tr_avg_scaled;
+    
+    let obs = n_obs as f64;
+    let mut idx = 0;
+    for i in 0..dim_asset {
+	for _ in 0..i {
+	    risk.push(scale_c * (gram[idx] / obs));
+	    idx += 1;
+	}
+	risk.push(scale_c * (gram[idx] / obs) + alph);
+	idx += 1;
+    }
+    risk
+}
+
 // given full matrix of historical returns, computes the risk matrix relative to the given time step
 // also returns the current returns of the active assets
-pub fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_iter: usize) -> (SymMatrix, Vector) {
+fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_iter: usize) -> (SymMatrix, Vector) {
     assert!(time_iter > 0);
     let time_step = time_iter - 1;
     
@@ -145,7 +81,7 @@ pub fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, t
 
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
-pub fn backprop_data(returns: &Matrix, features: &Tensor, network: &BudgetNN, gamma: &Tensor) -> (Tensor, Tensor, f64) {
+fn backprop_data(returns: &Matrix, features: &Tensor, network: &BudgetNN, gamma: &Tensor) -> (Tensor, Tensor, f64) {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -203,6 +139,7 @@ pub fn backprop_data(returns: &Matrix, features: &Tensor, network: &BudgetNN, ga
     (adjoint_tensor, budget_tensor, mean / std_dev)
 }
 
+// TODO: make these hyperparameters configurable by packging them into a struct
 const TRAIN_STEPS: usize = 10;
 const LR_THETA: f64 = 150.0;
 const LR_GAMMA: f64 = 10.0;
@@ -211,7 +148,7 @@ const DECAY_PERIOD: usize = 3;
 
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
 // returns the trained neural network and the final value of gamma
-pub fn risk_par_drl_train(returns: &Matrix, features: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)], gamma_params: &[f64])
+fn risk_par_drl_train(returns: &Matrix, features: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)], gamma_params: &[f64])
 			  -> Result<(BudgetNN, Var)> {
     let (_, n_features) = features.dims2()?;
     assert_eq!(n_features, TIME_STEPS + 1);
@@ -278,40 +215,4 @@ pub fn riskpar_portfolio(returns: &Matrix, features: &Tensor) -> Result<Vector> 
     let risk = risk_matrix(&returns_active, active.len());
 
     Ok(ccd_riskparity(&risk, &budget))
-}
-
-// risk matrix computation using Ledoit-Wolf shrinkage
-#[inline]
-pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
-    let n_obs = returns.len() / dim_asset;
-    let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
-    let (gram, trace_gram) = matrix_gram_trace(returns, n_obs);
-    assert!(trace_gram > 0.0);
-    let gram_frob = frob_normsqd_sym(&gram, dim_asset);
-    let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
-    let quart_sum: f64 = (0..n_obs).map(|t| {
-	let norm_sqd: f64 = returns.chunks_exact(n_obs).map(|ret| ret[t].powi(2)).sum();
-        norm_sqd.powi(2)
-    }).sum();
-    let beta = quart_sum / (n_obs.pow(2) as f64) - gram_frob / (n_obs.pow(3) as f64);
-    let eta_cov = if delta <= f64::EPSILON {
-	1.0
-    } else {
-	(beta / delta).min(1.0)
-    };
-    let scale_c = 1.0 - eta_cov;
-    let tr_avg_scaled = trace_gram / ((n_obs * dim_asset) as f64);
-    let alph = eta_cov * tr_avg_scaled;
-    
-    let obs = n_obs as f64;
-    let mut idx = 0;
-    for i in 0..dim_asset {
-	for _ in 0..i {
-	    risk.push(scale_c * (gram[idx] / obs));
-	    idx += 1;
-	}
-	risk.push(scale_c * (gram[idx] / obs) + alph);
-	idx += 1;
-    }
-    risk
 }

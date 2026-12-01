@@ -5,6 +5,10 @@ use candle_nn::{linear, ops, Linear, Module, VarBuilder};
 
 pub type ActivationFn = fn(&Tensor) -> Result<Tensor>;
 
+pub fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
+    candle_nn::ops::leaky_relu(x, 0.1)
+}
+
 pub struct BudgetNN {
     hidden: Vec<(Linear, ActivationFn)>,
     output: Linear,
@@ -36,6 +40,8 @@ pub fn budget_nn(network: &BudgetNN, features: &Tensor, t: usize) -> Result<Tens
     ops::softmax(&logits, 0)
 }
 
-pub fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
-    candle_nn::ops::leaky_relu(x, 0.1)
+// runs stochastic gate on budget vector
+pub fn budget_clipper(budget: &Tensor, noise: &Tensor, params: &Tensor) -> Result<Tensor> {
+    let gates = params.add(noise)?.clamp(0.0, 1.0)?;
+    budget.mul(&gates)
 }
