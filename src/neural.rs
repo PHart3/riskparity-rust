@@ -9,6 +9,35 @@ pub fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
     candle_nn::ops::leaky_relu(x, 0.1)
 }
 
+pub struct NNParams {
+    pub window_size: usize, // lookback window size
+    pub time_steps: usize, // number of time steps to predict
+    total_obs: usize, // total number of historical observations (window_size + time_steps)
+    pub train_steps: usize, // number of training steps
+    pub lr_theta: f64, // learning rate for theta parameters
+    pub lr_gamma: f64, // learning rate for gamma parameters
+    pub decay: f64, // learning rate decay factor
+    pub decay_period: usize, // number of steps before applying decay
+}
+
+impl NNParams {
+    pub fn new(ws: usize, ts: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize) -> Self {
+	Self {
+	    window_size: ws,
+	    time_steps: ts,
+	    total_obs: ws + ts,
+	    train_steps: trs,
+	    lr_theta: lrt,
+	    lr_gamma: lrg,
+	    decay: d,
+	    decay_period: dp,
+	}
+    }
+    pub fn total_obs(&self) -> usize {
+	self.total_obs
+    }
+}
+
 pub struct BudgetNN {
     hidden: Vec<(Linear, ActivationFn)>,
     output: Linear,
