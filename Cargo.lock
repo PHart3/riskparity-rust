@@ -1239,6 +1239,8 @@ dependencies = [
  "clap",
  "csv",
  "pyo3",
+ "rand",
+ "rayon",
  "tempfile",
 ]
 

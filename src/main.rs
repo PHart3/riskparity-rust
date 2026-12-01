@@ -3,18 +3,18 @@
 use std::{io, num::NonZeroUsize};
 
 use clap::Parser;
-use pyo3::{exceptions::PyValueError, prelude::*};
-use riskparity_rust::riskparity::{Matrix, NNParams, Tensor, riskpar_portfolio};
+use riskparity_rust::data::{features_from_returns, returns_from_dataframe};
+use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
 
 #[derive(Parser)]
 #[command(about = "Compute risk parity portfolio weights")]
 struct Args {
     /// Number of observations in each lookback window
-    #[arg(long, default_value = "30")]
+    #[arg(long, default_value = "30")]  // TODO: make default bigger
     window_size: NonZeroUsize,
 
     /// Number of time steps to predict
-    #[arg(long, default_value = "150")]
+    #[arg(long, default_value = "150")] // TODO: make default bigger
     time_steps: NonZeroUsize,
 
     /// Number of training steps
@@ -71,7 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.decay,
         args.decay_period.get(),
     );
-    let (returns, n_assets) = returns_from_dataframe("data/returns.py", params.total_obs())?;
+    // fetch the supplied daily returns (which are stored in reverse chronological order)
+    let returns_path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py");
+    let (returns, n_assets) = returns_from_dataframe(returns_path, params.total_obs())?;
     let gamma = vec![args.gamma_init; n_assets];
 
     let features = features_from_returns(&returns)?;
@@ -79,40 +81,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let weights = riskpar_portfolio(&returns, &features, &gamma, &params)?;
     println!("Risk Parity Weights: {:?}", weights);
     Ok(())
-}
-
-// load the `returns` DataFrame defined by a Python file into a column-major Matrix
-fn returns_from_dataframe(path: &str, expected_rows: usize) -> PyResult<(Matrix, usize)> {
-    Python::with_gil(|py| {
-        let dataframe = py
-            .import("runpy")?
-            .call_method1("run_path", (path,))?
-            .get_item("returns")?;
-        let (rows, columns): (usize, usize) = dataframe.getattr("shape")?.extract()?;
-        if rows != expected_rows {
-            return Err(PyValueError::new_err(format!(
-                "returns DataFrame has {rows} rows, but --window-size + --time-steps requires {expected_rows}"
-            )));
-        }
-        if columns == 0 {
-            return Err(PyValueError::new_err(
-                "returns DataFrame must have at least one asset column",
-            ));
-        }
-
-        let returns = dataframe
-            .call_method1("to_numpy", ("float64",))?
-            .call_method1("ravel", ("F",))?
-            .extract()?;
-        Ok((returns, columns))
-    })
-}
-
-// compute features matrix from returns matrix
-fn features_from_returns(_returns: &Matrix) -> io::Result<Tensor> {
-    //TODO: compute the features from returns
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Computing features from returns is not implemented yet",
-    ))
 }

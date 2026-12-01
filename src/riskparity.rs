@@ -46,14 +46,13 @@ pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
 
 // given full matrix of historical returns, computes the risk matrix relative to the given time step
 // also returns the current returns of the active assets
-fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_iter: usize, total_obs: usize, window_size: usize) -> (SymMatrix, Vector) {
-    assert!(time_iter > 0);
-    let time_step = time_iter - 1;
+fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_step: usize, total_obs: usize, window_size: usize) -> (SymMatrix, Vector) {
+    assert!(time_step > 0);
     
     // compute active part of returns matrix at the given time step, looking back window_size points in time
     let mut returns_active : Matrix = Vec::with_capacity(budget.len() * window_size);
     for i in active {
-	returns_active.extend_from_slice(&returns[*i * total_obs + time_step + 1..*i * total_obs + time_step + 1 + window_size]);
+	returns_active.extend_from_slice(&returns[*i * total_obs + time_step..*i * total_obs + time_step + window_size]);
     }
     
     assert_eq!(returns_active.len() % window_size, 0);
@@ -61,7 +60,7 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
     assert_eq!(budget.len(), dim_asset);
 
     // store the returns at the current time step for the active assets
-    let returns_active_current : Vector = (0..dim_asset).map(|i| returns_active[i * window_size + time_step]).collect();
+    let returns_active_current : Vector = (0..dim_asset).map(|i| returns_active[i * window_size + time_step - 1]).collect();
 
     // compute centered returns for the active assets
     for col in returns_active.chunks_exact_mut(window_size) {
@@ -137,7 +136,7 @@ fn backprop_data(returns: &Matrix, features: &Tensor, network: &BudgetNN, gamma:
 
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
 // returns the trained neural network and the final value of gamma
-fn risk_par_drl_train(returns: &Matrix, features: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)], gamma_params: &[f64], nn_params: &NNParams)
+pub(crate) fn risk_par_drl_train(returns: &Matrix, features: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)], gamma_params: &[f64], nn_params: &NNParams)
 			  -> Result<(BudgetNN, Var)> {
     let (_, n_features) = features.dims2()?;
     assert_eq!(n_features, nn_params.time_steps + 1);
@@ -182,13 +181,13 @@ fn risk_par_drl_train(returns: &Matrix, features: &Tensor, n_assets: usize, laye
 }
 
 // computes the risk-parity portfolio weights for the given returns matrix
-pub fn riskpar_portfolio(returns: &Matrix, features: &Tensor, gamma_nn_params: &Vector, nn_params: &NNParams) -> Result<Vector> {
+pub fn riskpar_portfolio(returns: &Matrix, features: &Tensor, gamma: &Vector, nn_params: &NNParams) -> Result<Vector> {
     let total_obs = nn_params.total_obs();
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(32, leaky_relu)];
 
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, _) = risk_par_drl_train(returns, features, n_assets, &layers, &gamma_nn_params, &nn_params)?;
+    let (network, _) = risk_par_drl_train(returns, features, n_assets, &layers, &gamma, &nn_params)?;
 
     // compute the final budget vector using the trained network
     let mut budget = budget_nn(&network, features, 0)?.to_vec1::<f64>()?;
