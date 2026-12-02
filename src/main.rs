@@ -10,18 +10,18 @@ use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
 #[derive(Parser)]
 #[command(about = "Compute risk parity portfolio weights")]
 struct Args {
+    /// Python file containing the returns DataFrame
+    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py"))]
+    returns_path: String,
+
     /// Number of observations in each lookback window
     #[arg(long, default_value = "30")]  // TODO: make default bigger
     window_size: NonZeroUsize,
 
-    /// Number of time steps to predict
-    #[arg(long, default_value = "150")] // TODO: make default bigger
-    time_steps: NonZeroUsize,
-
     /// Search for training hyperparameters using the historical returns
     #[arg(
         long,
-        conflicts_with_all = ["train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width"]
+        conflicts_with_all = ["window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width"]
     )]
     search_hyperparameters: bool,
 
@@ -66,46 +66,29 @@ fn parse_decay(value: &str) -> Result<f64, String> {
 // runner for the risk parity portfolio optimization
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    let window_size = args.window_size.get();
-    let time_steps = args.time_steps.get();
-
-    window_size.checked_add(time_steps).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "--window-size + --time-steps is too large",
-        )
-    })?;
-
-    let (gamma_init, train_steps, lr_theta, lr_gamma, decay, decay_period, hidden_width) =
-	// case 1: run the hyperparameter search to find the best training parameters
-        if args.search_hyperparameters {
-            hyperparam_optimize(window_size, time_steps)?
-        } else {
-	    // case 2: use the supplied training parameters from the command line
-            (
-                args.gamma_init,
-                args.train_steps,
-                args.lr_theta,
-                args.lr_gamma,
-                args.decay,
-                args.decay_period.get(),
-                args.hidden_width.get(),
-            )
-        };
-    let params = NNParams::new(
-        window_size,
-        time_steps,
-        train_steps,
-        lr_theta,
-        lr_gamma,
-        decay,
-        decay_period,
-        hidden_width,
-    );
-
-    // fetch the supplied daily returns (which are stored in reverse chronological order)
-    let returns_path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py");
-    let (returns, n_assets) = returns_from_dataframe(returns_path, params.total_obs())?;
+    let (returns, rows, n_assets) = returns_from_dataframe(&args.returns_path)?;
+    let (gamma_init, params) = if args.search_hyperparameters {
+        hyperparam_optimize(&returns, rows, n_assets)?
+    } else {
+        let window_size = args.window_size.get();
+        if window_size >= rows {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("--window-size must be less than the number of returns rows ({rows})"),
+            ).into());
+        }
+        let params = NNParams::new(
+            window_size,
+            rows,
+            args.train_steps,
+            args.lr_theta,
+            args.lr_gamma,
+            args.decay,
+            args.decay_period.get(),
+            args.hidden_width.get(),
+        );
+        (args.gamma_init, params)
+    };
     let gamma = vec![gamma_init; n_assets];
 
     let weights = riskpar_portfolio(&returns, &gamma, &params)?;

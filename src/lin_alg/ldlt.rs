@@ -2,7 +2,7 @@
 
 use crate::lin_alg::core::*;
 
-// LDLT decomposition of a symmetric positive definite matrix
+// LDLT decomposition of a positive definite matrix
 pub fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> {
     let (mut l, mut d) : (LowTriMatrix, Vector) = (ident_mat_low_tri(dim), Vec::with_capacity(dim));
     let mut sum;
@@ -85,10 +85,9 @@ pub fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     solution
 }
 
-// substitution solver for symmetric positive definite matrix
-pub fn pos_def_solver(mat : &SymMatrix, vect : &mut [f64]) -> Vector {
-    let Some((l, d)) = ldlt_decomp(mat, vect.len()) else { panic!("ldlt_decomp: given matrix is not positive definite"); };
+pub fn try_pos_def_solver(mat : &SymMatrix, vect : &mut [f64]) -> Option<Vector> {
+    let (l, d) = ldlt_decomp(mat, vect.len())?; // fails if the matrix is not numerically positive definite
     let sol1 = forw_subst(&l, vect);
     let mut sol2 = diag_solver(&d, &sol1);
-    back_subst(&l, &mut sol2)
+    Some(back_subst(&l, &mut sol2))
 }

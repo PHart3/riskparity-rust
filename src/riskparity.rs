@@ -22,7 +22,8 @@ pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
         norm_sqd.powi(2)
     }).sum();
     let beta = quart_sum / (n_obs.pow(2) as f64) - gram_frob / (n_obs.pow(3) as f64);
-    let eta_cov = if delta <= f64::EPSILON {
+    // With one observation, use the scaled identity to keep the risk matrix positive definite.
+    let eta_cov = if n_obs == 1 || delta <= f64::EPSILON {
 	1.0
     } else {
 	(beta / delta).min(1.0)
@@ -46,7 +47,7 @@ pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
 
 // given full matrix of historical returns, computes the risk matrix relative to the given time step
 // also returns the current returns of the active assets
-fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_step: usize, total_obs: usize, window_size: usize) -> (SymMatrix, Vector) {
+fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_step: usize, total_obs: usize, window_size: usize) -> Option<(SymMatrix, Vector)> {
     assert!(time_step > 0);
     
     // compute active part of returns matrix at the given time step, looking back window_size points in time
@@ -60,23 +61,28 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
     assert_eq!(budget.len(), dim_asset);
 
     // store the returns at the current time step for the active assets
-    let returns_active_current : Vector = (0..dim_asset).map(|i| returns_active[i * window_size + time_step - 1]).collect();
+    let returns_active_current : Vector = active.iter().map(|&i| returns[i * total_obs + time_step - 1]).collect();
 
-    // compute centered returns for the active assets
-    for col in returns_active.chunks_exact_mut(window_size) {
-	let mean = col.iter().sum::<f64>() / window_size as f64;
-	col.iter_mut().for_each(|v| *v -= mean);
+    // Use the uncentered return when the window contains only one observation.
+    if window_size > 1 {
+	for col in returns_active.chunks_exact_mut(window_size) {
+	    let mean = col.iter().sum::<f64>() / window_size as f64;
+	    col.iter_mut().for_each(|v| *v -= mean);
+	}
     }
 
+    if returns_active.iter().all(|&r| r == 0.0) {
+	return None;
+    }
     let risk = risk_matrix(&returns_active, dim_asset);
-    
-    (risk, returns_active_current)
+
+    Some((risk, returns_active_current))
 }
 
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
 fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, gamma: &Tensor, time_steps: usize, total_obs: usize, window_size: usize)
-		 -> (Tensor, Tensor, f64) {
+		 -> Option<(Tensor, Tensor, f64)> {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -98,7 +104,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
 	budget_tensors.push(budget_tensor);
 	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect(); 
 	clipped_budget.retain(|&b| b > 0.0);
-	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size);
+	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size)?;
 	// unnormalized risk-parity weights
 	let weights = ccd_riskparity(&risk, &clipped_budget);
 	let scale = weights.iter().sum::<f64>();
@@ -111,7 +117,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
 	for r in returns.iter_mut() {
 	    *r -= profit;
 	}
-	let risk_solve : Vector = pos_def_solver(&risk, &mut returns);
+	let risk_solve = try_pos_def_solver(&risk, &mut returns)?;
 	// each column of weights_ratios corresponds to a time step, each row corresponds to an active asset
 	weights_ratios.push((0..active.len()).map(|n| risk_solve[n] / weights[n]).collect());
 	actives.push(active);
@@ -121,10 +127,12 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
 	variance += delta * (profit - mean);
     }
     variance /= time_steps as f64;
+    if variance <= 0.0 {
+	return None;
+    }
     let std_dev = variance.sqrt();
     let mut adjoints : Matrix = vec![0.0; n_assets * time_steps];
     for t in 0..time_steps {
-	// we assume variance is strictly positive
 	let quot : f64 = (1.0 - mean * (profits[t] - mean) / variance) / (std_dev * scales[t] * time_steps as f64);
 	for (i, &a) in actives[t].iter().enumerate() {
 	    adjoints[t * n_assets + a] = quot * weights_ratios[t][i];
@@ -132,7 +140,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
     }
     let adjoint_tensor = Tensor::from_vec(adjoints, (time_steps, n_assets), &Device::Cpu).expect("adjoints_tensor creation failed");
     let budget_tensor = Tensor::stack(&budget_tensors, 0).expect("budget_tensor creation failed");
-    (adjoint_tensor, budget_tensor, mean / std_dev)
+    Some((adjoint_tensor, budget_tensor, mean / std_dev))
 }
 
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
@@ -142,9 +150,14 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
     // initialize the budget neural network and the gamma parameter
     let theta = VarMap::new();
     let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
-    let n_obs = nn_params.total_obs();
-    let network = BudgetNN::new(n_obs, n_assets, layers, vb)?;
+    let n_obs = nn_params.total_obs;
+    let time_steps = nn_params.time_steps();
+    let network = BudgetNN::new(n_assets, n_assets, layers, vb)?;
     let gamma = Var::from_slice(gamma_params, n_assets, &Device::Cpu)?;
+    if time_steps == 1 {
+	// One portfolio return gives zero variance, so the Sharpe ratio is undefined.
+	return Ok((network, gamma));
+    }
 
     // initialize disjoint optimizers
     let mut opt_theta = SGD::new(theta.all_vars(), nn_params.lr_theta)?;
@@ -158,7 +171,10 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 	opt_theta.set_learning_rate(nn_params.lr_theta * decay);
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
-	let (adjoints, budget_tensor, sharpe) = backprop_data(returns, returns_tens, &network, &gamma.as_tensor(), nn_params.time_steps, n_obs, nn_params.window_size);
+	let Some((adjoints, budget_tensor, sharpe)) = backprop_data(returns, returns_tens, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size) else {
+	    // Computing the backpropagation data failed.
+	    continue;
+	};
 	
 	println!("Step {}: Sharpe = {:.6}", k, sharpe);
 
@@ -178,7 +194,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 
 // computes the risk-parity portfolio weights for the given returns matrix
 pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<Vector> {
-    let total_obs = nn_params.total_obs();
+    let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
 

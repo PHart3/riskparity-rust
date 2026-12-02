@@ -2,27 +2,16 @@
 // recall that the returns matrix is stored in reverse chronological order, i.e. the most recent returns are at the top
 
 use crate::ccd::ccd_riskparity;
-use crate::data::*;
 use crate::riskparity::*;
 use candle_core::{Error, bail};
 use rand::distr::{Distribution, Uniform};
 use rayon::prelude::*;
-use std::{io, ops::Range};
+use std::ops::Range;
 
-// parallel random grid search over initial gamma, train_steps, lr_theta, lr_gamma, decay, decay_period, and hidden_width
-pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
-			   -> std::result::Result<(f64, usize, f64, f64, f64, usize, usize), Box<dyn std::error::Error>> {
-    assert!(window_size > 0 && time_steps > 0, "window_size and time_steps must be greater than 0");
-    window_size.checked_add(time_steps).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "window-size + time-steps is too large",
-        )
-    })?;
-    // we use the same returns for all hyperparameter optimization runs
-    let returns_path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py");
-    let (returns, n_assets) = returns_from_dataframe(returns_path, window_size + time_steps)?;
-
+// parallel random grid search over the lookback window, initial gamma, and training settings
+pub fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
+			   -> std::result::Result<(f64, NNParams), Box<dyn std::error::Error>> {
+    let window_size = Uniform::new(1_usize, rows)?;
     // hyperparameter ranges
     // Bracket the CLI defaults, with wider ranges for the two learning rates.
     let gamma_init = 0.25..0.75;
@@ -42,6 +31,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
     let steps: Vec<usize> = train_steps.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let widths: Vec<usize> = hidden_width.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+    let windows: Vec<usize> = window_size.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let draws = (
         sample(gamma_init)?,
         steps,
@@ -50,19 +40,20 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
         sample(decay)?,
         periods,
         widths,
+        windows,
     );
 
     // we perform a parallel grid search over the hyperparameter space using rayon
     let best = draws
         .into_par_iter()
-        .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width)| {
+        .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width, window_size)| {
             let gamma_v = vec![gamma_init; n_assets];
-            let params = NNParams::new(window_size, time_steps, steps, lr_theta, lr_gamma, decay, period, hidden_width);
-            let score = sharpe_nn(&returns, &gamma_v, &params)?;
+            let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_width);
+            let score = sharpe_nn(returns, &gamma_v, &params)?;
             if !score.is_finite() {
                 bail!("Sharpe ratio must be finite");
             }
-            Ok::<_, Error>((score, (gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width)))
+            Ok::<_, Error>((score, (gamma_init, params)))
         })
         // we return the hyperparameters that together produce the highest Sharpe ratio at the latest time step
         .reduce_with(|left, right| match (left, right) {
@@ -77,7 +68,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
 fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<f64> {
-    let total_obs = nn_params.total_obs();
+    let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
 
@@ -91,17 +82,20 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<f
 
     // compute the risk-parity portfolio weights using the final budget vector
     let active : Vec<usize> = budget.iter().enumerate().filter_map(|(i, &b)| (b >= 0.5).then_some(i)).collect();
+    if active.is_empty() {
+        bail!("no assets meet the final budget threshold");
+    }
     budget.retain(|&b| b >= 0.5);
 
     // compute the risk matrix for the active assets using Ledoit-Wolf shrinkage
-    let mut returns_active: Matrix = Vec::with_capacity(active.len() * total_obs);
+    let mut returns_active: Matrix = Vec::with_capacity(active.len() * (total_obs - 1));
     for i in &active {
 	returns_active.extend_from_slice(&returns[i * total_obs + 1..(i + 1) * total_obs]);
     }
     let risk : SymMatrix = risk_matrix(&returns_active, active.len());
     let weights : Vector = ccd_riskparity(&risk, &budget);
 
-    let expected_return : f64 = (0..active.len()).map(|i| weights[i] * returns_active[i * total_obs]).sum();
+    let expected_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs]).sum();
     let variance : f64 = quad_form(&risk, &weights);
     Ok(expected_return / variance.sqrt())
 }

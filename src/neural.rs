@@ -11,8 +11,7 @@ pub fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
 
 pub struct NNParams {
     pub window_size: usize, // lookback window size
-    pub time_steps: usize, // number of time steps to predict
-    total_obs: usize, // total number of historical observations (window_size + time_steps)
+    pub total_obs: usize, // total number of historical observations
     pub train_steps: usize, // number of training steps
     pub lr_theta: f64, // learning rate for theta parameters
     pub lr_gamma: f64, // learning rate for gamma parameters
@@ -22,11 +21,11 @@ pub struct NNParams {
 }
 
 impl NNParams {
-    pub fn new(ws: usize, ts: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hidden_width: usize) -> Self {
+    pub fn new(ws: usize, total_obs: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hidden_width: usize) -> Self {
+	assert!(ws > 0 && ws < total_obs, "window size must be positive and less than total observations");
 	Self {
 	    window_size: ws,
-	    time_steps: ts,
-	    total_obs: ws + ts,
+	    total_obs,
 	    train_steps: trs,
 	    lr_theta: lrt,
 	    lr_gamma: lrg,
@@ -35,8 +34,8 @@ impl NNParams {
 	    hidden_width,
 	}
     }
-    pub fn total_obs(&self) -> usize {
-	self.total_obs
+    pub fn time_steps(&self) -> usize {
+	self.total_obs - self.window_size
     }
 }
 
@@ -46,9 +45,9 @@ pub struct BudgetNN {
 }
 
 impl BudgetNN {
-    pub fn new(n_obs: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
+    pub fn new(input_dim: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
         let mut hidden = Vec::with_capacity(layers.len());
-        let mut dim = n_obs;
+        let mut dim = input_dim;
 
         for (i, &(out_dim, activation)) in layers.iter().enumerate() {
             let layer = linear(dim, out_dim, vb.pp(format!("hidden_{i}")))?;
@@ -63,11 +62,11 @@ impl BudgetNN {
 }
 
 pub fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Result<Tensor> {
-    let mut x = returns.get(t)?;
+    let mut x = returns.narrow(0, t, 1)?;
     for (layer, activation) in &network.hidden {
         x = activation(&layer.forward(&x)?)?;
     }
-    let logits = network.output.forward(&x)?;
+    let logits = network.output.forward(&x)?.squeeze(0)?;
     ops::softmax(&logits, 0)
 }
 
