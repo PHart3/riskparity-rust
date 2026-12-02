@@ -99,13 +99,14 @@ fn backprop_data(returns: &Matrix, features: &Tensor, network: &BudgetNN, gamma:
 	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect(); 
 	clipped_budget.retain(|&b| b > 0.0);
 	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size);
+	// unnormalized risk-parity weights
 	let weights = ccd_riskparity(&risk, &clipped_budget);
 	let scale = weights.iter().sum::<f64>();
 	scales.push(scale);
 	for n in 0..active.len() {
 	    risk[(n * n + 3 * n) / 2] += clipped_budget[n] / weights[n].powi(2);
 	}
-	let profit = dot_prod(&weights, &returns);
+	let profit = dot_prod(&(weights.iter().map(|w| *w / scale).collect::<Vector>()), &returns);
 	profits.push(profit);
 	for r in returns.iter_mut() {
 	    *r -= profit;
@@ -203,5 +204,8 @@ pub fn riskpar_portfolio(returns: &Matrix, features: &Tensor, gamma: &Vector, nn
     }
     let risk = risk_matrix(&returns_active, active.len());
 
-    Ok(ccd_riskparity(&risk, &budget))
+    let weights : Vector = ccd_riskparity(&risk, &budget);
+    let scale = weights.iter().sum::<f64>();
+
+    Ok(weights.iter().map(|w| *w / scale).collect())
 }
