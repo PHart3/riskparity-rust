@@ -4,6 +4,7 @@ use std::{io, num::NonZeroUsize};
 
 use clap::Parser;
 use riskparity_rust::data::{features_from_returns, returns_from_dataframe};
+use riskparity_rust::hyperparameter::hyperparam_optimize;
 use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
 
 #[derive(Parser)]
@@ -16,6 +17,13 @@ struct Args {
     /// Number of time steps to predict
     #[arg(long, default_value = "150")] // TODO: make default bigger
     time_steps: NonZeroUsize,
+
+    /// Search for training hyperparameters using the historical returns
+    #[arg(
+        long,
+        conflicts_with_all = ["train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init"]
+    )]
+    search_hyperparameters: bool,
 
     /// Number of training steps
     #[arg(long, default_value_t = 10)]
@@ -56,25 +64,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let window_size = args.window_size.get();
     let time_steps = args.time_steps.get();
+
     window_size.checked_add(time_steps).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "--window-size + --time-steps is too large",
         )
     })?;
+
+    let (gamma_init, train_steps, lr_theta, lr_gamma, decay, decay_period) =
+	// case 1: run the hyperparameter search to find the best training parameters
+        if args.search_hyperparameters {
+            hyperparam_optimize(window_size, time_steps)?
+        } else {
+	    // case 2: use the supplied training parameters from the command line
+            (
+                args.gamma_init,
+                args.train_steps,
+                args.lr_theta,
+                args.lr_gamma,
+                args.decay,
+                args.decay_period.get(),
+            )
+        };
     let params = NNParams::new(
         window_size,
         time_steps,
-        args.train_steps,
-        args.lr_theta,
-        args.lr_gamma,
-        args.decay,
-        args.decay_period.get(),
+        train_steps,
+        lr_theta,
+        lr_gamma,
+        decay,
+        decay_period,
     );
+
     // fetch the supplied daily returns (which are stored in reverse chronological order)
     let returns_path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py");
     let (returns, n_assets) = returns_from_dataframe(returns_path, params.total_obs())?;
-    let gamma = vec![args.gamma_init; n_assets];
+    let gamma = vec![gamma_init; n_assets];
 
     let features = features_from_returns(&returns)?;
 
