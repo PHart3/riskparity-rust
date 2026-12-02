@@ -44,9 +44,9 @@ pub struct BudgetNN {
 }
 
 impl BudgetNN {
-    pub fn new(n_features: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
+    pub fn new(n_obs: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
         let mut hidden = Vec::with_capacity(layers.len());
-        let mut dim = n_features;
+        let mut dim = n_obs;
 
         for (i, &(out_dim, activation)) in layers.iter().enumerate() {
             let layer = linear(dim, out_dim, vb.pp(format!("hidden_{i}")))?;
@@ -60,8 +60,8 @@ impl BudgetNN {
     }
 }
 
-pub fn budget_nn(network: &BudgetNN, features: &Tensor, t: usize) -> Result<Tensor> {
-    let mut x = features.get(t)?;
+pub fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Result<Tensor> {
+    let mut x = returns.get(t)?;
     for (layer, activation) in &network.hidden {
         x = activation(&layer.forward(&x)?)?;
     }

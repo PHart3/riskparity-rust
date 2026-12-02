@@ -19,10 +19,9 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
             "window-size + time-steps is too large",
         )
     })?;
-    // we use the same returns and features for all hyperparameter optimization runs
+    // we use the same returns for all hyperparameter optimization runs
     let returns_path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py");
     let (returns, n_assets) = returns_from_dataframe(returns_path, window_size + time_steps)?;
-    let features = features_from_returns(&returns)?;
 
     // hyperparameter ranges
     // Bracket the CLI defaults, with wider ranges for the two learning rates.
@@ -56,7 +55,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
         .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period)| {
             let gamma_v = vec![gamma_init; n_assets];
             let params = NNParams::new(window_size, time_steps, steps, lr_theta, lr_gamma, decay, period);
-            let score = sharpe_nn(&returns, &features, &gamma_v, &params)?;
+            let score = sharpe_nn(&returns, &gamma_v, &params)?;
             if !score.is_finite() {
                 bail!("Sharpe ratio must be finite");
             }
@@ -74,16 +73,18 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
-fn sharpe_nn(returns: &Matrix, features: &Tensor, gamma: &Vector, nn_params: &NNParams) -> Result<f64> {
+fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<f64> {
     let total_obs = nn_params.total_obs();
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(32, leaky_relu)];
 
+    let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
+    
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, _) = risk_par_drl_train(returns, features, n_assets, &layers, &gamma, &nn_params)?;
+    let (network, _) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, &gamma, &nn_params)?;
 
     // compute the final budget vector using the trained network
-    let mut budget = budget_nn(&network, features, 0)?.to_vec1::<f64>()?;
+    let mut budget = budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?;
 
     // compute the risk-parity portfolio weights using the final budget vector
     let active : Vec<usize> = budget.iter().enumerate().filter_map(|(i, &b)| (b >= 0.5).then_some(i)).collect();

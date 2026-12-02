@@ -1,9 +1,6 @@
-// a couple of helpers for loading the returns DataFrame and computing the features tensor from it
+// a helper for loading the returns DataFrame
 
-use std::io;
-use candle_core::Tensor;
 use pyo3::{exceptions::PyValueError, prelude::*};
-
 use crate::lin_alg::core::Matrix;
 
 // loads the `returns` DataFrame defined by a Python file into a column-major matrix
@@ -31,13 +28,4 @@ pub fn returns_from_dataframe(path: &str, expected_rows: usize) -> PyResult<(Mat
             .extract()?;
         Ok((returns, columns))
     })
-}
-
-// computes the feature tensor from a returns matrix
-pub fn features_from_returns(_returns: &Matrix) -> io::Result<Tensor> {
-    // TODO: compute the features from returns
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "Computing features from returns is not implemented yet",
-    ))
 }

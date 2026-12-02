@@ -3,7 +3,7 @@
 use std::{io, num::NonZeroUsize};
 
 use clap::Parser;
-use riskparity_rust::data::{features_from_returns, returns_from_dataframe};
+use riskparity_rust::data::*;
 use riskparity_rust::hyperparameter::hyperparam_optimize;
 use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
 
@@ -102,9 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (returns, n_assets) = returns_from_dataframe(returns_path, params.total_obs())?;
     let gamma = vec![gamma_init; n_assets];
 
-    let features = features_from_returns(&returns)?;
-
-    let weights = riskpar_portfolio(&returns, &features, &gamma, &params)?;
+    let weights = riskpar_portfolio(&returns, &gamma, &params)?;
     println!("Risk Parity Weights: {:?}", weights);
     Ok(())
 }
