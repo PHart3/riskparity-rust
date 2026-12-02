@@ -9,9 +9,9 @@ use rand::distr::{Distribution, Uniform};
 use rayon::prelude::*;
 use std::{io, ops::Range};
 
-// parallel random grid search to select the following hyperparameters: initial gamma, train_steps, lr_theta, lr_gamma, decay, and decay_period
+// parallel random grid search over initial gamma, train_steps, lr_theta, lr_gamma, decay, decay_period, and hidden_width
 pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
-			   -> std::result::Result<(f64, usize, f64, f64, f64, usize), Box<dyn std::error::Error>> {
+			   -> std::result::Result<(f64, usize, f64, f64, f64, usize, usize), Box<dyn std::error::Error>> {
     assert!(window_size > 0 && time_steps > 0, "window_size and time_steps must be greater than 0");
     window_size.checked_add(time_steps).ok_or_else(|| {
         io::Error::new(
@@ -31,6 +31,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
     let lr_gamma = 1.0..20.0;
     let decay = 0.8..0.99;
     let decay_period = Uniform::new_inclusive(2_usize, 4)?; // decay kicks in even on the shortest run
+    let hidden_width = Uniform::new_inclusive(16_usize, 64)?;
 
     // we take 100 sample tuples assuming a uniform distribution for each hyperparameter
     const SAMPLE_COUNT: usize = 100;
@@ -40,6 +41,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
     let mut rng = rand::rng();
     let steps: Vec<usize> = train_steps.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+    let widths: Vec<usize> = hidden_width.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let draws = (
         sample(gamma_init)?,
         steps,
@@ -47,19 +49,20 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
         sample(lr_gamma)?,
         sample(decay)?,
         periods,
+        widths,
     );
 
     // we perform a parallel grid search over the hyperparameter space using rayon
     let best = draws
         .into_par_iter()
-        .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period)| {
+        .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width)| {
             let gamma_v = vec![gamma_init; n_assets];
-            let params = NNParams::new(window_size, time_steps, steps, lr_theta, lr_gamma, decay, period);
+            let params = NNParams::new(window_size, time_steps, steps, lr_theta, lr_gamma, decay, period, hidden_width);
             let score = sharpe_nn(&returns, &gamma_v, &params)?;
             if !score.is_finite() {
                 bail!("Sharpe ratio must be finite");
             }
-            Ok::<_, Error>((score, (gamma_init, steps, lr_theta, lr_gamma, decay, period)))
+            Ok::<_, Error>((score, (gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width)))
         })
         // we return the hyperparameters that together produce the highest Sharpe ratio at the latest time step
         .reduce_with(|left, right| match (left, right) {
@@ -76,7 +79,7 @@ pub fn hyperparam_optimize(window_size: usize, time_steps: usize)
 fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<f64> {
     let total_obs = nn_params.total_obs();
     let n_assets = returns.len() / total_obs;
-    let layers : Vec<(usize, ActivationFn)> = vec![(32, leaky_relu)];
+    let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
 
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     

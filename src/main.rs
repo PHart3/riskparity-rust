@@ -21,7 +21,7 @@ struct Args {
     /// Search for training hyperparameters using the historical returns
     #[arg(
         long,
-        conflicts_with_all = ["train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init"]
+        conflicts_with_all = ["train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width"]
     )]
     search_hyperparameters: bool,
 
@@ -48,6 +48,10 @@ struct Args {
     /// Initial gamma for each asset
     #[arg(long, default_value_t = 0.5)]
     gamma_init: f64,
+
+    /// Number of units in the hidden layer
+    #[arg(long, default_value = "32")]
+    hidden_width: NonZeroUsize,
 }
 
 fn parse_decay(value: &str) -> Result<f64, String> {
@@ -72,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     })?;
 
-    let (gamma_init, train_steps, lr_theta, lr_gamma, decay, decay_period) =
+    let (gamma_init, train_steps, lr_theta, lr_gamma, decay, decay_period, hidden_width) =
 	// case 1: run the hyperparameter search to find the best training parameters
         if args.search_hyperparameters {
             hyperparam_optimize(window_size, time_steps)?
@@ -85,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 args.lr_gamma,
                 args.decay,
                 args.decay_period.get(),
+                args.hidden_width.get(),
             )
         };
     let params = NNParams::new(
@@ -95,6 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lr_gamma,
         decay,
         decay_period,
+        hidden_width,
     );
 
     // fetch the supplied daily returns (which are stored in reverse chronological order)

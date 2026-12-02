@@ -18,10 +18,11 @@ pub struct NNParams {
     pub lr_gamma: f64, // learning rate for gamma parameters
     pub decay: f64, // learning rate decay factor
     pub decay_period: usize, // number of steps before applying decay
+    pub hidden_width: usize, // number of units in the hidden layer
 }
 
 impl NNParams {
-    pub fn new(ws: usize, ts: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize) -> Self {
+    pub fn new(ws: usize, ts: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hidden_width: usize) -> Self {
 	Self {
 	    window_size: ws,
 	    time_steps: ts,
@@ -31,6 +32,7 @@ impl NNParams {
 	    lr_gamma: lrg,
 	    decay: d,
 	    decay_period: dp,
+	    hidden_width,
 	}
     }
     pub fn total_obs(&self) -> usize {

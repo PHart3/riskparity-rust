@@ -180,7 +180,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<Vector> {
     let total_obs = nn_params.total_obs();
     let n_assets = returns.len() / total_obs;
-    let layers : Vec<(usize, ActivationFn)> = vec![(32, leaky_relu)];
+    let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
 
     // convert returns to a tensor of shape (total_obs, n_assets)
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
