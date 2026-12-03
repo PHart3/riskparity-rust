@@ -93,7 +93,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     for i in &active {
 	returns_active.extend_from_slice(&returns[i * total_obs + 1..(i + 1) * total_obs]);
     }
-    let risk : SymMatrix = risk_matrix(&returns_active, active.len());
+    let risk : SymMatrix = risk_matrix(&mut returns_active, active.len());
     // compute the risk-parity portfolio weights using the final budget vector
     let weights : Vector = ccd_riskparity(&risk, &budget);
 

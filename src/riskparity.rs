@@ -11,8 +11,17 @@ use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
 // risk matrix computation via Ledoit-Wolf shrinkage
 #[inline]
-pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
+pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> SymMatrix {
     let n_obs = returns.len() / dim_asset;
+
+    // Use the uncentered return when the window contains only one observation.
+    if n_obs > 1 {
+	for col in returns.chunks_exact_mut(n_obs) {
+	    let mean = col.iter().sum::<f64>() / n_obs as f64;
+	    col.iter_mut().for_each(|v| *v -= mean);
+	}
+    }
+    
     let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
     let (gram, trace_gram) = matrix_gram_trace(returns, n_obs);
     assert!(trace_gram > 0.0);
@@ -65,19 +74,12 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
     // store the returns at the current time step for the active assets
     let returns_active_current : Vector = active.iter().map(|&i| returns[i * total_obs + time_step - 1]).collect();
 
-    // Use the uncentered return when the window contains only one observation.
-    if window_size > 1 {
-	for col in returns_active.chunks_exact_mut(window_size) {
-	    let mean = col.iter().sum::<f64>() / window_size as f64;
-	    col.iter_mut().for_each(|v| *v -= mean);
-	}
-    }
+    let risk = risk_matrix(&mut returns_active, dim_asset);
 
     if returns_active.iter().all(|&r| r == 0.0) {
 	return None;
     }
-    let risk = risk_matrix(&returns_active, dim_asset);
-
+    
     Some((risk, returns_active_current))
 }
 
@@ -240,7 +242,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     for i in &active {
 	returns_active.extend_from_slice(&returns[i * total_obs..(i + 1) * total_obs]);
     }
-    let risk = risk_matrix(&returns_active, active.len());
+    let risk = risk_matrix(&mut returns_active, active.len());
 
     // compute the risk-parity portfolio weights using the final budget vector
     let weights : Vector = ccd_riskparity(&risk, &budget);
