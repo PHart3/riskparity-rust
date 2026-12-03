@@ -16,7 +16,7 @@ struct Args {
     returns_path: String,
 
     /// Number of observations in each lookback window
-    #[arg(long, default_value = "30")]  // TODO: make default bigger
+    #[arg(long, default_value = "30")]
     window_size: NonZeroUsize,
 
     /// Search for training hyperparameters using the historical returns

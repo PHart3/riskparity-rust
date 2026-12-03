@@ -91,7 +91,8 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     // compute the risk matrix for the active assets using Ledoit-Wolf shrinkage
     let mut returns_active: Matrix = Vec::with_capacity(active.len() * (total_obs - 1));
     for i in &active {
-	returns_active.extend_from_slice(&returns[i * total_obs + 1..(i + 1) * total_obs]);
+	// use same lookback window
+	returns_active.extend_from_slice(&returns[i * total_obs + 1..i * total_obs + 1 + nn_params.window_size]);
     }
     let risk : SymMatrix = risk_matrix(&mut returns_active, active.len());
     // compute the risk-parity portfolio weights using the final budget vector

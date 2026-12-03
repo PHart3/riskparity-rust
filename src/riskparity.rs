@@ -240,7 +240,8 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     // compute the risk matrix for the active assets using Ledoit-Wolf shrinkage
     let mut returns_active: Matrix = Vec::with_capacity(active.len() * total_obs);
     for i in &active {
-	returns_active.extend_from_slice(&returns[i * total_obs..(i + 1) * total_obs]);
+	// use same lookback window
+	returns_active.extend_from_slice(&returns[i * total_obs..i * total_obs + nn_params.window_size]);
     }
     let risk = risk_matrix(&mut returns_active, active.len());
 
