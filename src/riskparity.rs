@@ -99,7 +99,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
     let mut budget_tensors : Vec<Tensor> = Vec::with_capacity(time_steps);
     
     for t in 1..=time_steps {
-	let budget : Tensor = budget_nn(network, &returns_tens, t - 1).expect("budget_nn (from Candle) failed");
+	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
