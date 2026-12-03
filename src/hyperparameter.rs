@@ -79,17 +79,14 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, _) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;
-
+    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
+    
     // compute the final budget vector using the trained network
-    let mut budget = budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?;
-
-    // compute the risk-parity portfolio weights using the final budget vector
-    let active : Vec<usize> = budget.iter().enumerate().filter_map(|(i, &b)| (b >= 0.5).then_some(i)).collect();
+    let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?).into_iter().enumerate()
+	.filter_map(|(n, b)| (gamma_learned.i(n).ok()?.to_scalar::<f64>().ok()? >= 0.5).then_some((n, b))).unzip();
     if active.is_empty() {
-        bail!("no assets meet the final budget threshold");
+        bail!("sharpe_nn: no assets meet the final budget threshold");
     }
-    budget.retain(|&b| b >= 0.5);
 
     // compute the risk matrix for the active assets using Ledoit-Wolf shrinkage
     let mut returns_active: Matrix = Vec::with_capacity(active.len() * (total_obs - 1));
@@ -97,6 +94,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
 	returns_active.extend_from_slice(&returns[i * total_obs + 1..(i + 1) * total_obs]);
     }
     let risk : SymMatrix = risk_matrix(&returns_active, active.len());
+    // compute the risk-parity portfolio weights using the final budget vector
     let weights : Vector = ccd_riskparity(&risk, &budget);
 
     let expected_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs]).sum();

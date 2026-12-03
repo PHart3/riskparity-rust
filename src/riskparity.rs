@@ -5,7 +5,7 @@ use crate::lin_alg::ldlt::*;
 pub use crate::neural::*;
 use crate::ccd::ccd_riskparity;
 
-pub use candle_core::{DType, Device, Result, Tensor, Var};
+pub use candle_core::{DType, Device, Result, Tensor, Var, IndexOp};
 use candle_core::bail;
 use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
@@ -152,7 +152,7 @@ pub(crate) fn lambda_reg_upper_bound(lr_theta: f64) -> f64 {
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
 // returns the trained neural network and the final value of gamma
 pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)],
-				 gamma_params: &[f64], nn_params: &NNParams, lambda_reg : f64) -> Result<(BudgetNN, Var)> {
+				 gamma_params: &[f64], nn_params: &NNParams, lambda_reg : f64) -> Result<(BudgetNN, Tensor)> {
     if !nn_params.lr_theta.is_finite() || nn_params.lr_theta <= 0.0 {
         bail!("lr_theta must be finite and positive");
     }
@@ -170,7 +170,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
     let gamma = Var::from_slice(gamma_params, n_assets, &Device::Cpu)?;
     if time_steps == 1 {
 	// One portfolio return gives zero variance, so the Sharpe ratio is undefined.
-	return Ok((network, gamma));
+	return Ok((network, gamma.as_tensor().clone()));
     }
 
     // initialize disjoint optimizers
@@ -213,7 +213,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 	opt_gamma.step(&gradients)?;
     }
 
-    Ok((network, gamma))
+    Ok((network, gamma.as_tensor().clone()))
 }
 
 // computes the risk-parity portfolio weights for the given returns matrix
@@ -226,14 +226,14 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, _) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;
-
+    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
+    
     // compute the final budget vector using the trained network
-    let mut budget = budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?;
-
-    // compute the risk-parity portfolio weights using the final budget vector
-    let active : Vec<usize> = budget.iter().enumerate().filter_map(|(i, &b)| (b >= 0.5).then_some(i)).collect();
-    budget.retain(|&b| b >= 0.5);
+    let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?).into_iter().enumerate()
+	.filter_map(|(n, b)| (gamma_learned.i(n).ok()?.to_scalar::<f64>().ok()? >= 0.5).then_some((n, b))).unzip();
+    if active.is_empty() {
+        bail!("riskpar_portfolio: no assets meet the final budget threshold");
+    }
 
     // compute the risk matrix for the active assets using Ledoit-Wolf shrinkage
     let mut returns_active: Matrix = Vec::with_capacity(active.len() * total_obs);
@@ -242,6 +242,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     }
     let risk = risk_matrix(&returns_active, active.len());
 
+    // compute the risk-parity portfolio weights using the final budget vector
     let weights : Vector = ccd_riskparity(&risk, &budget);
     let scale = weights.iter().sum::<f64>();
 

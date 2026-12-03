@@ -7,6 +7,7 @@ use riskparity_rust::data::*;
 use riskparity_rust::hyperparameter::hyperparam_optimize;
 use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
 
+// CLI argument parser
 #[derive(Parser)]
 #[command(about = "Compute risk parity portfolio weights")]
 struct Args {
