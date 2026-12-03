@@ -40,8 +40,8 @@ impl NNParams {
 }
 
 pub struct BudgetNN {
-    hidden: Vec<(Linear, ActivationFn)>,
-    output: Linear,
+    pub(crate) hidden: Vec<(Linear, ActivationFn)>,
+    pub(crate) output: Linear,
 }
 
 impl BudgetNN {

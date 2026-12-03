@@ -6,6 +6,7 @@ pub use crate::neural::*;
 use crate::ccd::ccd_riskparity;
 
 pub use candle_core::{DType, Device, Result, Tensor, Var};
+use candle_core::bail;
 use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
 // risk matrix computation via Ledoit-Wolf shrinkage
@@ -47,7 +48,8 @@ pub fn risk_matrix(returns: &Matrix, dim_asset: usize) -> SymMatrix {
 
 // given full matrix of historical returns, computes the risk matrix relative to the given time step
 // also returns the current returns of the active assets
-fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_step: usize, total_obs: usize, window_size: usize) -> Option<(SymMatrix, Vector)> {
+fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_step: usize, total_obs: usize, window_size: usize)
+		   -> Option<(SymMatrix, Vector)> {
     assert!(time_step > 0);
     
     // compute active part of returns matrix at the given time step, looking back window_size points in time
@@ -143,10 +145,22 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
     Some((adjoint_tensor, budget_tensor, mean / std_dev))
 }
 
+pub(crate) fn lambda_reg_upper_bound(lr_theta: f64) -> f64 {
+    0.5 / lr_theta
+}
+
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
 // returns the trained neural network and the final value of gamma
-pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)], gamma_params: &[f64], nn_params: &NNParams)
-			  -> Result<(BudgetNN, Var)> {
+pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)],
+				 gamma_params: &[f64], nn_params: &NNParams, lambda_reg : f64) -> Result<(BudgetNN, Var)> {
+    if !nn_params.lr_theta.is_finite() || nn_params.lr_theta <= 0.0 {
+        bail!("lr_theta must be finite and positive");
+    }
+    let upper_bound = lambda_reg_upper_bound(nn_params.lr_theta);
+    if !(lambda_reg > 0.0 && lambda_reg < upper_bound && lambda_reg.is_finite()) {
+        bail!("lambda_reg must satisfy 0 < lambda_reg < 1 / (2 * lr_theta) (upper bound here is {upper_bound})");
+    }
+
     // initialize the budget neural network and the gamma parameter
     let theta = VarMap::new();
     let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
@@ -171,7 +185,9 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 	opt_theta.set_learning_rate(nn_params.lr_theta * decay);
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
-	let Some((adjoints, budget_tensor, sharpe)) = backprop_data(returns, returns_tens, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size) else {
+	let Some((adjoints, budget_tensor, sharpe)) =
+	    backprop_data(returns, returns_tens, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
+	else {
 	    // Computing the backpropagation data failed.
 	    continue;
 	};
@@ -179,7 +195,15 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 	println!("Step {}: Sharpe = {:.6}", k, sharpe);
 
 	// we minimize the negative Sharpe ratio, so we negate the loss
-	let loss = adjoints.mul(&budget_tensor)?.sum_all()?.neg()?;
+	let mut loss : Tensor = adjoints.mul(&budget_tensor)?.sum_all()?.neg()?;
+
+	// L2 regularization for the weight matrices
+	let mut reg_loss : Tensor = network.output.weight().sqr()?.sum_all()?;
+	for (layer, _) in network.hidden.iter() {
+	    reg_loss = reg_loss.add(&layer.weight().sqr()?.sum_all()?)?;
+	}
+
+	loss = loss.add(&reg_loss.affine(lambda_reg, 0.0)?)?;
 
 	// backpropagate the loss
 	let gradients = loss.backward()?;
@@ -193,7 +217,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 }
 
 // computes the risk-parity portfolio weights for the given returns matrix
-pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams) -> Result<Vector> {
+pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<Vector> {
     let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
@@ -202,7 +226,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams)
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, _) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, &gamma, &nn_params)?;
+    let (network, _) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;
 
     // compute the final budget vector using the trained network
     let mut budget = budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?;

@@ -21,7 +21,7 @@ struct Args {
     /// Search for training hyperparameters using the historical returns
     #[arg(
         long,
-        conflicts_with_all = ["window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width"]
+        conflicts_with_all = ["window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width", "lambda_reg"]
     )]
     search_hyperparameters: bool,
 
@@ -52,6 +52,10 @@ struct Args {
     /// Number of units in the hidden layer
     #[arg(long, default_value = "32")]
     hidden_width: NonZeroUsize,
+
+    /// L2 regularization coefficient in (0, 1 / (2 * lr_theta)). Defaults to min(1e-4, 1 / (4 * lr_theta)).
+    #[arg(long)]
+    lambda_reg: Option<f64>,
 }
 
 fn parse_decay(value: &str) -> Result<f64, String> {
@@ -67,7 +71,7 @@ fn parse_decay(value: &str) -> Result<f64, String> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let (returns, rows, n_assets) = returns_from_dataframe(&args.returns_path)?;
-    let (gamma_init, params) = if args.search_hyperparameters {
+    let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
         hyperparam_optimize(&returns, rows, n_assets)?
     } else {
         let window_size = args.window_size.get();
@@ -87,11 +91,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             args.decay_period.get(),
             args.hidden_width.get(),
         );
-        (args.gamma_init, params)
+        let lambda_reg = args.lambda_reg.unwrap_or(1e-4_f64.min(0.25 / args.lr_theta));
+        (args.gamma_init, params, lambda_reg)
     };
     let gamma = vec![gamma_init; n_assets];
 
-    let weights = riskpar_portfolio(&returns, &gamma, &params)?;
+    let weights = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
     println!("Risk Parity Weights: {:?}", weights);
     Ok(())
 }
