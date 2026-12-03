@@ -79,7 +79,8 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
+    // start the training loop at 2 to avoid training on the current return, which is used for validation below
+    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, 2, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
     
     // compute the final budget vector using the trained network
     let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?).into_iter().enumerate()

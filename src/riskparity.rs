@@ -85,7 +85,7 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
 
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
-fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, gamma: &Tensor, time_steps: usize, total_obs: usize, window_size: usize)
+fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, network: &BudgetNN, gamma: &Tensor, time_steps: usize, total_obs: usize, window_size: usize)
 		 -> Option<(Tensor, Tensor, f64)> {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
@@ -100,7 +100,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, network: &BudgetNN, ga
     let n_assets = returns.len() / total_obs;
     let mut budget_tensors : Vec<Tensor> = Vec::with_capacity(time_steps);
     
-    for t in 1..=time_steps {
+    for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
@@ -153,7 +153,7 @@ pub(crate) fn lambda_reg_upper_bound(lr_theta: f64) -> f64 {
 
 // performs gradient descent on the risk-parity portfolio to maximize the Sharpe ratio
 // returns the trained neural network and the final value of gamma
-pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_assets: usize, layers: &[(usize, ActivationFn)],
+pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, n_assets: usize, layers: &[(usize, ActivationFn)],
 				 gamma_params: &[f64], nn_params: &NNParams, lambda_reg : f64) -> Result<(BudgetNN, Tensor)> {
     if !nn_params.lr_theta.is_finite() || nn_params.lr_theta <= 0.0 {
         bail!("lr_theta must be finite and positive");
@@ -188,7 +188,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
 	let Some((adjoints, budget_tensor, sharpe)) =
-	    backprop_data(returns, returns_tens, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
+	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
 	else {
 	    // Computing the backpropagation data failed.
 	    continue;
@@ -228,7 +228,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
+    let (network, gamma_learned) = risk_par_drl_train(returns, &returns_tens, 1, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
     
     // compute the final budget vector using the trained network
     let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, 0)?.to_vec1::<f64>()?).into_iter().enumerate()
