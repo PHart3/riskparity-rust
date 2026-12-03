@@ -97,7 +97,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let gamma = vec![gamma_init; n_assets];
 
-    let weights = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
-    println!("Risk Parity Weights: {:?}", weights);
+    let (weights, active) = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
+    assert_eq!(weights.len(), active.len());
+    for (w, a) in weights.iter().zip(active.iter()) {
+	println!("Weight: {:.6}, Asset: {}", w, a);
+    } 
     Ok(())
 }

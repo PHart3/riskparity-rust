@@ -217,7 +217,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, n_asse
 }
 
 // computes the risk-parity portfolio weights for the given returns matrix
-pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<Vector> {
+pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<(Vector, Vec<usize>)> {
     let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
@@ -246,5 +246,5 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     let weights : Vector = ccd_riskparity(&risk, &budget);
     let scale = weights.iter().sum::<f64>();
 
-    Ok(weights.iter().map(|w| *w / scale).collect())
+    Ok((weights.iter().map(|w| *w / scale).collect(), active))
 }
