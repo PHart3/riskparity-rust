@@ -91,12 +91,12 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
     nn_params.total_obs -= VALIDATION_WINDOW; // we only use the returns outside the validation window for training
     let (network, gamma_learned) = risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
 
-    // perform out-of-sample validation of the learned network using weekly updates across the validation window
-    // we compute the average return across all weekly updates and then the average variance across all weekly updates
+    // perform out-of-sample validation of the learned network using daily updates across the validation window
+    // we compute the average return across all daily updates and then the average variance across all daily updates
     // we return the ratio of the former to the square root of the latter, i.e., the Sharpe ratio
     let returns_tens : Tensor = Tensor::from_slice(&returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     let (mut mean_return, mut mean_variance) = (0.0, 0.0);
-    for t in (0..VALIDATION_WINDOW).step_by(5) {
+    for t in 0..VALIDATION_WINDOW {
 	let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, t + 1)?.to_vec1::<f64>()?).into_iter().enumerate()
 	    .filter_map(|(n, b)| (gamma_learned.i(n).ok()?.to_scalar::<f64>().ok()? >= 0.5).then_some((n, b))).unzip();
 	if active.is_empty() {
@@ -117,9 +117,9 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
 	// use Welford's method to compute the mean and variance
 	let expected_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs + t]).sum();
 	let delta = expected_return - mean_return;
-	mean_return += delta / ((t / 5 + 1) as f64);
+	mean_return += delta / ((t + 1) as f64);
 	mean_variance += delta * (expected_return - mean_return);
     }
-    let std_dev = (mean_variance / ((VALIDATION_WINDOW / 5) as f64)).sqrt();
+    let std_dev = (mean_variance / (VALIDATION_WINDOW as f64)).sqrt();
     Ok(mean_return / std_dev)
 }
