@@ -27,8 +27,8 @@ struct Args {
     search_hyperparameters: bool,
 
     /// Number of training steps
-    #[arg(long, default_value_t = 10)]
-    train_steps: usize,
+    #[arg(long, default_value = "10")]
+    train_steps: NonZeroUsize,
 
     /// Initial learning rate for the budget neural network parameters
     #[arg(long, default_value_t = 150.0)]
@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let params = NNParams::new(
             window_size,
             rows,
-            args.train_steps,
+            args.train_steps.get(),
             args.lr_theta,
             args.lr_gamma,
             args.decay,
