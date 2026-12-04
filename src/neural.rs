@@ -5,36 +5,36 @@ use candle_nn::{linear, ops, Linear, Module, VarBuilder};
 
 pub type ActivationFn = fn(&Tensor) -> Result<Tensor>;
 
-pub fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
+pub(crate) fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
     candle_nn::ops::leaky_relu(x, 0.1)
 }
 
 pub struct NNParams {
-    pub window_size: usize, // lookback window size
-    pub total_obs: usize, // total number of historical observations
-    pub train_steps: usize, // number of training steps
-    pub lr_theta: f64, // learning rate for theta parameters
-    pub lr_gamma: f64, // learning rate for gamma parameters
-    pub decay: f64, // learning rate decay factor
-    pub decay_period: usize, // number of steps before applying decay
-    pub hidden_width: usize, // number of units in the hidden layer
+    pub(crate) window_size: usize, // lookback window size
+    pub(crate) total_obs: usize, // total number of historical observations
+    pub(crate) train_steps: usize, // number of training steps
+    pub(crate) lr_theta: f64, // learning rate for theta parameters
+    pub(crate) lr_gamma: f64, // learning rate for gamma parameters
+    pub(crate) decay: f64, // learning rate decay factor
+    pub(crate) decay_period: usize, // number of steps before applying decay
+    pub(crate) hidden_width: usize, // number of units in the hidden layer
 }
 
 impl NNParams {
-    pub fn new(ws: usize, total_obs: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hidden_width: usize) -> Self {
-	assert!(ws > 0 && ws < total_obs, "window size must be positive and less than total observations");
+    pub(crate) fn new(ws: usize, tobs: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hw: usize) -> Self {
+	assert!(ws > 0 && ws < tobs, "window size must be positive and less than total observations");
 	Self {
 	    window_size: ws,
-	    total_obs,
+	    total_obs: tobs,
 	    train_steps: trs,
 	    lr_theta: lrt,
 	    lr_gamma: lrg,
 	    decay: d,
 	    decay_period: dp,
-	    hidden_width,
+	    hidden_width: hw,
 	}
     }
-    pub fn time_steps(&self) -> usize {
+    pub(crate) fn time_steps(&self) -> usize {
 	self.total_obs - self.window_size
     }
 }
@@ -45,7 +45,7 @@ pub struct BudgetNN {
 }
 
 impl BudgetNN {
-    pub fn new(input_dim: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
+    pub(crate) fn new(input_dim: usize, n_assets: usize, layers: &[(usize, ActivationFn)], vb: VarBuilder<'_>) -> Result<Self> {
         let mut hidden = Vec::with_capacity(layers.len());
         let mut dim = input_dim;
 
@@ -61,7 +61,7 @@ impl BudgetNN {
     }
 }
 
-pub fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Result<Tensor> {
+pub(crate) fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Result<Tensor> {
     let mut x = returns.narrow(0, t, 1)?;
     for (layer, activation) in &network.hidden {
         x = activation(&layer.forward(&x)?)?;
@@ -71,7 +71,7 @@ pub fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Result<Tenso
 }
 
 // runs stochastic gate on budget vector
-pub fn budget_clipper(budget: &Tensor, noise: &Tensor, params: &Tensor) -> Result<Tensor> {
+pub(crate) fn budget_clipper(budget: &Tensor, noise: &Tensor, params: &Tensor) -> Result<Tensor> {
     let gates = params.add(noise)?.clamp(0.0, 1.0)?;
     budget.mul(&gates)
 }

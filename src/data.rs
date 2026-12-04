@@ -4,7 +4,7 @@ use pyo3::{exceptions::PyValueError, types::IntoPyDict, prelude::*};
 use crate::lin_alg::core::Matrix;
 
 // loads the `returns` DataFrame as a column-major matrix with its row and column counts
-pub fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usize)> {
+pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usize)> {
     Python::with_gil(|py| {
 	// retrieve the returns DataFrame while enforcing reverse chronological order
         let dataframe = py

@@ -1,7 +1,7 @@
 // core linear algebra machinery
 
 // default tolerance level
-pub const TOL: f64 = 1e-10;
+pub(crate) const TOL: f64 = 1e-10;
 
 pub type Vector = Vec<f64>;
 
@@ -13,7 +13,7 @@ pub type Matrix = Vector;
 pub type SymMatrix = Vec<f64>;
 
 // quadratic form x^TSx for a symmetric matrix S
-pub fn quad_form(mat : &SymMatrix, vec : &Vector) -> f64 {
+pub(crate) fn quad_form(mat : &SymMatrix, vec : &Vector) -> f64 {
     let dim : usize = vec.len();
     let mut sum = 0.0;
     for i in 0..dim {
@@ -31,7 +31,7 @@ pub fn quad_form(mat : &SymMatrix, vec : &Vector) -> f64 {
 }
 
 // max diagonal element of a symmetric matrix
-pub fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
+pub(crate) fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
     let mut max : f64 = mat.first().unwrap_or(&0.0).abs();
     for i in 1..dim {
         let diag = mat[(i * i + 3 * i) / 2].abs();
@@ -46,7 +46,7 @@ pub fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
 pub type LowTriMatrix = Vector;
 
 // lower triangular identity matrix
-pub fn ident_mat_low_tri(dim: usize) -> LowTriMatrix {
+pub(crate) fn ident_mat_low_tri(dim: usize) -> LowTriMatrix {
     let mut result = Vec::new();
     for i in 0..dim {
         result.push(1.0);
@@ -59,7 +59,7 @@ pub fn ident_mat_low_tri(dim: usize) -> LowTriMatrix {
 
 /// Computes the inner product of two vectors.
 #[inline]
-pub fn dot_prod(vect1: &[f64], vect2: &[f64]) -> f64 {
+pub(crate) fn dot_prod(vect1: &[f64], vect2: &[f64]) -> f64 {
     let mut prod = 0.0;
     for (e1, e2) in vect1.iter().zip(vect2.iter()) {
         prod = e1.mul_add(*e2, prod);
@@ -67,14 +67,8 @@ pub fn dot_prod(vect1: &[f64], vect2: &[f64]) -> f64 {
     prod
 }
 
-/// Computes the Euclidean norm of a vector.
-#[inline]
-pub fn euclid_norm(vect: &[f64]) -> f64 {
-    dot_prod(vect, vect).sqrt()
-}
-
 /// Returns the packed Gram matrix AᵀA and its trace for a column-major matrix A.
-pub fn matrix_gram_trace(mat: &Matrix, row_dim: usize) -> (SymMatrix, f64) {
+pub(crate) fn matrix_gram_trace(mat: &Matrix, row_dim: usize) -> (SymMatrix, f64) {
     assert!(row_dim > 0);
     assert_eq!(mat.len() % row_dim, 0);
     let col_dim = mat.len() / row_dim;
@@ -91,7 +85,7 @@ pub fn matrix_gram_trace(mat: &Matrix, row_dim: usize) -> (SymMatrix, f64) {
 }
 
 /// Computes the squared Frobenius norm of a packed symmetric matrix.
-pub fn frob_normsqd_sym(mat: &SymMatrix, dim: usize) -> f64 {
+pub(crate) fn frob_normsqd_sym(mat: &SymMatrix, dim: usize) -> f64 {
     let mut sum = 0.0;
     let mut start = 0;
     for row in 0..dim {

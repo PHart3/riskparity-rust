@@ -10,12 +10,17 @@ use std::ops::Range;
 
 // number of most recent returns to use for out-of-sample validation
 const VALIDATION_WINDOW: usize = 252;
+// minimum lookback window size
+const MIN_LOOKBACK: usize = 30;
+// minimum number of training steps
+const MIN_TRAINING: usize = 150;
 
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
-pub fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
+pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
 			   -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
-    assert!(rows > VALIDATION_WINDOW, "not enough returns for validation window of {} days", VALIDATION_WINDOW);
-    let window_size = Uniform::new(1_usize, rows - VALIDATION_WINDOW)?;
+    assert!(rows >= VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, "need at least {} rows of returns for hyperparameter optimization",
+	    VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING);
+    let window_size = Uniform::new_inclusive(MIN_LOOKBACK, rows - VALIDATION_WINDOW - MIN_TRAINING)?;
     // hyperparameter ranges
     // Bracket the CLI defaults, with wider ranges for the two learning rates.
     let gamma_init = 0.25..0.75;

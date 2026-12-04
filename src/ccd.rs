@@ -16,7 +16,7 @@ const TOL_G: f64 = 1e-8;
 const TOL_G_STAG: f64 = 1e-6;
 
 // returns the unnormalized weights of a risk-parity portfolio
-pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector> {
+pub(crate) fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector> {
     let dim = budget.len();
     // extract variances from risk matrix
     let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();

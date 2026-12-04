@@ -3,7 +3,7 @@
 use crate::lin_alg::core::*;
 
 // LDLT decomposition of a positive definite matrix
-pub fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> {
+pub(crate) fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> {
     let (mut l, mut d) : (LowTriMatrix, Vector) = (ident_mat_low_tri(dim), Vec::with_capacity(dim));
     let mut sum;
     for i in 0..dim {
@@ -34,7 +34,7 @@ pub fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vecto
 }
 
 // solver for diagonal linear system Dx = b
-pub fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
+pub(crate) fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
     let mut solution = Vec::new();
     let scale = diag.iter().map(|x| x.abs()).fold(0.0, f64::max).max(1.0);
     for (v, d) in vect.iter().zip(diag.iter()) {
@@ -48,7 +48,7 @@ pub fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
 
 // substitution solvers for full-rank triangular linear systems Ax = b
 
-pub fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
+pub(crate) fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = Vec::with_capacity(dim);
     let mut d : f64;
@@ -67,7 +67,7 @@ pub fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
 }
 
 // here we implicitly treat a given lower triangular matrix as its (upper triangular) transpose
-pub fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
+pub(crate) fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = vec![0.0; dim];
     let mut d : f64;
@@ -85,7 +85,7 @@ pub fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     solution
 }
 
-pub fn try_pos_def_solver(mat : &SymMatrix, vect : &mut [f64]) -> Option<Vector> {
+pub(crate) fn try_pos_def_solver(mat : &SymMatrix, vect : &mut [f64]) -> Option<Vector> {
     let (l, d) = ldlt_decomp(mat, vect.len())?; // fails if the matrix is not numerically positive definite
     let sol1 = forw_subst(&l, vect);
     let mut sol2 = diag_solver(&d, &sol1);

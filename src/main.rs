@@ -1,11 +1,19 @@
 #![forbid(unsafe_code)]
 
+mod ccd;
+mod data;
+mod hyperparameter;
+mod lin_alg;
+mod neural;
+mod riskparity;
+
 use std::{io, num::NonZeroUsize};
 
 use clap::Parser;
-use riskparity_rust::data::*;
-use riskparity_rust::hyperparameter::hyperparam_optimize;
-use riskparity_rust::riskparity::{NNParams, riskpar_portfolio};
+use crate::data::returns_from_dataframe;
+use crate::hyperparameter::hyperparam_optimize;
+use crate::neural::NNParams;
+use crate::riskparity::riskpar_portfolio;
 
 // CLI argument parser
 #[derive(Parser)]
