@@ -8,10 +8,14 @@ use rand::distr::{Distribution, Open01, Uniform};
 use rayon::prelude::*;
 use std::ops::Range;
 
+// number of most recent returns to use for out-of-sample validation
+const VALIDATION_WINDOW: usize = 252;
+
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
 pub fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
 			   -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
-    let window_size = Uniform::new(1_usize, rows)?;
+    assert!(rows > VALIDATION_WINDOW, "not enough returns for validation window of {} days", VALIDATION_WINDOW);
+    let window_size = Uniform::new(1_usize, rows - VALIDATION_WINDOW)?;
     // hyperparameter ranges
     // Bracket the CLI defaults, with wider ranges for the two learning rates.
     let gamma_init = 0.25..0.75;
@@ -69,8 +73,6 @@ pub fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
 
     Ok(best.1)
 }
-
-const VALIDATION_WINDOW: usize = 252; // number of most recent returns to use for out-of-sample validation
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
 fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
