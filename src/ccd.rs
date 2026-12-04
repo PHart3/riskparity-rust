@@ -39,6 +39,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
     let (mut count, mut stag) = (0, 0);
     let mut weights_best_found = Vec::with_capacity(dim);
     let mut grad_accuracy_best_found = f64::INFINITY;
+    let budget_sum = budget.iter().sum::<f64>();
     loop {
 	count += 1;
 
@@ -64,7 +65,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	// check for convergence
 	let grad_accuracy : f64 = (0..dim).map(|n| (weights[n] * risk_weights_rows[n] - budget[n]).abs()).max_by(|a, b| a.total_cmp(b)).
 	    expect("dim is zero");
-	if grad_accuracy < TOL_G {
+	if grad_accuracy < TOL_G * budget_sum {
 	    println!("ccd successfully converged");
 	    return weights;
 	}
@@ -81,7 +82,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	let obj_old_max = obj_old.abs().max(1.0);
 	if weights_max_change / weights_old_max < TOL_W && obj_max_change / obj_old_max < TOL_O {
 	    stag += 1 ;
-	    if stag >= STAG && grad_accuracy < TOL_G_STAG {
+	    if stag >= STAG && grad_accuracy < TOL_G_STAG * budget_sum {
 		println!("ccd stagnated near the optimal point, with peak accuracy {:.3e}", grad_accuracy_best_found);
 		return weights_best_found;
 	    }
