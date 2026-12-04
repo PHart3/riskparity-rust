@@ -29,16 +29,22 @@ pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymMatrix> 
     }
     let gram_frob = frob_normsqd_sym(&gram, dim_asset);
     let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
+    if !(delta.is_finite()) {
+	bail!("risk_matrix: delta is not finite");
+    }
     let quart_sum: f64 = (0..n_obs).map(|t| {
 	let norm_sqd: f64 = returns.chunks_exact(n_obs).map(|ret| ret[t].powi(2)).sum();
         norm_sqd.powi(2)
     }).sum();
     let beta = quart_sum / (n_obs.pow(2) as f64) - gram_frob / (n_obs.pow(3) as f64);
     // With one observation, use the scaled identity to keep the risk matrix positive definite.
+    if !(beta.is_finite()) {
+	bail!("risk_matrix: beta is not finite");
+    }
     let eta_cov = if n_obs == 1 || delta <= f64::EPSILON {
 	1.0
     } else {
-	(beta / delta).min(1.0)
+	(beta / delta).clamp(0.0, 1.0)
     };
     let scale_c = 1.0 - eta_cov;
     let tr_avg_scaled = trace_gram / ((n_obs * dim_asset) as f64);

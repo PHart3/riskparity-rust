@@ -47,11 +47,16 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector> {
 	let weights_old : Vector = weights.clone();
 	let obj_old : f64 = obj_new; 
 	for n in 0..dim {
-	    weights[n] =
-		(-risk_weights_rows[n] +
-		 weights[n] * var[n] +
-		 ((risk_weights_rows[n] - weights[n] * var[n]).powi(2) + 4.0 * var[n] * budget[n]).sqrt()) /
-		(2.0 * var[n]);
+	    // update weights[n] in a way that avoids catastrophic cancellation	    
+	    let a = var[n];
+	    let b = budget[n];
+	    let c = risk_weights_rows[n] - a * weights[n];
+	    let d = (c * c + 4.0 * a * b).sqrt();
+	    weights[n] = if c >= 0.0 {
+		2.0 * b / (d + c)
+	    } else {
+		(d - c) / (2.0 * a)
+	    };
 	    let risk_weight_old = risk_weights_rows[n];
 	    for m in 0..dim {
 		let idx : usize = if m >= n { m * (m + 1) / 2 + n } else { n * (n + 1) / 2 + m };
