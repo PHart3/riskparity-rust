@@ -41,7 +41,8 @@ pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymMatrix> 
     if !(beta.is_finite()) {
 	bail!("risk_matrix: beta is not finite");
     }
-    let eta_cov = if n_obs == 1 || delta <= f64::EPSILON {
+    let cov_frob = gram_frob / (n_obs as f64).powi(2);
+    let eta_cov = if n_obs == 1 || delta <= f64::EPSILON * cov_frob {
 	1.0
     } else {
 	(beta / delta).clamp(0.0, 1.0)
