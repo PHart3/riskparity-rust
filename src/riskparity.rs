@@ -180,20 +180,19 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
     let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
     let n_obs = nn_params.total_obs;
     let time_steps = nn_params.time_steps();
+    if time_steps < 2 || nn_params.train_steps == 0 {
+	bail!("insufficient training observations or steps");
+    }
     let network = BudgetNN::new(n_assets, n_assets, layers, vb)?;
     let gamma = Var::from_slice(gamma_params, n_assets, &Device::Cpu)?;
-    if time_steps == 1 {
-	// One portfolio return gives zero variance, so the Sharpe ratio is undefined.
-	return Ok((network, gamma.as_tensor().clone()));
-    }
 
     // initialize disjoint optimizers
     let mut opt_theta = SGD::new(theta.all_vars(), nn_params.lr_theta)?;
     let mut opt_gamma = SGD::new(vec![gamma.clone()], nn_params.lr_gamma)?;
 
     //training loop
+    let mut successful_steps = nn_params.train_steps;
     for k in 0..nn_params.train_steps {
-	
 	// lower the learning rate over time
 	let decay = (nn_params.decay).powi((k / nn_params.decay_period) as i32);
 	opt_theta.set_learning_rate(nn_params.lr_theta * decay);
@@ -203,6 +202,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
 	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
 	else {
 	    // Computing the backpropagation data failed.
+	    successful_steps -= 1;
 	    continue;
 	};
 	
@@ -226,7 +226,9 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
 	opt_theta.step(&gradients)?;
 	opt_gamma.step(&gradients)?;
     }
-
+    if successful_steps == 0 {
+	bail!("risk_par_drl_train: no successful training steps");
+    }
     Ok((network, gamma.as_tensor().clone()))
 }
 
