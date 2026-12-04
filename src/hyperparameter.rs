@@ -15,6 +15,9 @@ const MIN_LOOKBACK: usize = 30;
 // minimum number of training steps
 const MIN_TRAINING: usize = 150;
 
+// number of trials to perform for each hyperparameter configuration
+const SHARPE_TRIALS: usize = 10;
+
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
 pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
 			   -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
@@ -62,10 +65,15 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
             let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
             let gamma_v = vec![gamma_init; n_assets];
             let mut params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_width);
-            let score = sharpe_nn(returns, &gamma_v, &mut params, lambda_reg)?;
+	    // we average over multiple trials to reduce dependence on the random initialization of the neural network weights
+	    let mut score = 0.0;
+	    for _ in 0..SHARPE_TRIALS {
+		score += sharpe_nn(returns, &gamma_v, &mut params, lambda_reg)?;
+	    }
             if !score.is_finite() {
                 bail!("Sharpe ratio must be finite");
             }
+	    score /= SHARPE_TRIALS as f64;
             Ok::<_, Error>((score, (gamma_init, params, lambda_reg)))
         })
         // we return the hyperparameters that together produce the highest Sharpe ratio at the latest time step
