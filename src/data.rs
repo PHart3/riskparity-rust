@@ -1,15 +1,17 @@
 // a helper for loading the returns DataFrame
 
-use pyo3::{exceptions::PyValueError, prelude::*};
+use pyo3::{exceptions::PyValueError, types::IntoPyDict, prelude::*};
 use crate::lin_alg::core::Matrix;
 
 // loads the `returns` DataFrame as a column-major matrix with its row and column counts
 pub fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usize)> {
     Python::with_gil(|py| {
+	// retrieve the returns DataFrame while enforcing reverse chronological order
         let dataframe = py
             .import("runpy")?
             .call_method1("run_path", (path,))?
-            .get_item("returns")?;
+            .get_item("returns")?
+	    .call_method("sort_index", (), Some(&[("ascending", false)].into_py_dict(py)?))?;
         let (rows, columns): (usize, usize) = dataframe.getattr("shape")?.extract()?;
         if rows < 2 {
             return Err(PyValueError::new_err(
@@ -26,6 +28,7 @@ pub fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usize)> {
             .call_method1("to_numpy", ("float64",))?
             .call_method1("ravel", ("F",))?
             .extract()?;
+	
         Ok((returns, rows, columns))
     })
 }
