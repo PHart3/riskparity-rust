@@ -109,7 +109,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
 	    // use same lookback window
 	    returns_active.extend_from_slice(&returns[i * total_obs + t + 1..i * total_obs + t + 1 + nn_params.window_size]);
 	}
-	let risk : SymMatrix = risk_matrix(&mut returns_active, active.len());
+	let risk : SymMatrix = risk_matrix(&mut returns_active, active.len())?;
 	// compute the normalized risk-parity portfolio weights using the final budget vector
 	let mut weights : Vector = ccd_riskparity(&risk, &budget);
 	let scale = weights.iter().sum::<f64>();

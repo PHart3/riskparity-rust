@@ -11,7 +11,7 @@ use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
 // risk matrix computation via Ledoit-Wolf shrinkage
 #[inline]
-pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> SymMatrix {
+pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymMatrix> {
     let n_obs = returns.len() / dim_asset;
 
     // Use the uncentered return when the window contains only one observation.
@@ -24,7 +24,9 @@ pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> SymMatrix {
     
     let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
     let (gram, trace_gram) = matrix_gram_trace(returns, n_obs);
-    assert!(trace_gram > 0.0);
+    if !(trace_gram.is_finite() && trace_gram > 0.0) {
+	bail!("risk_matrix: trace of Gram matrix is not positive and finite");
+    }
     let gram_frob = frob_normsqd_sym(&gram, dim_asset);
     let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
     let quart_sum: f64 = (0..n_obs).map(|t| {
@@ -52,7 +54,7 @@ pub fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> SymMatrix {
 	risk.push(scale_c * (gram[idx] / obs) + alph);
 	idx += 1;
     }
-    risk
+    Ok(risk)
 }
 
 // given full matrix of historical returns, computes the risk matrix relative to the given time step
@@ -74,19 +76,15 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
     // store the returns at the current time step for the active assets
     let returns_active_current : Vector = active.iter().map(|&i| returns[i * total_obs + time_step - 1]).collect();
 
-    let risk = risk_matrix(&mut returns_active, dim_asset);
-
-    if returns_active.iter().all(|&r| r == 0.0) {
-	return None;
-    }
+    let risk = risk_matrix(&mut returns_active, dim_asset).ok()?;
     
     Some((risk, returns_active_current))
 }
 
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
-fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, network: &BudgetNN, gamma: &Tensor, time_steps: usize, total_obs: usize, window_size: usize)
-		 -> Option<(Tensor, Tensor, f64)> {
+fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, network: &BudgetNN, gamma: &Tensor,
+		 time_steps: usize, total_obs: usize, window_size: usize) -> Option<(Tensor, Tensor, f64)> {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -106,7 +104,11 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
 	budget_tensors.push(budget_tensor);
-	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect(); 
+	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
+	if active.is_empty() {
+	    // no active assets, skip this time step
+	    continue;
+	}
 	clipped_budget.retain(|&b| b > 0.0);
 	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size)?;
 	// unnormalized risk-parity weights
@@ -243,7 +245,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
 	// use same lookback window
 	returns_active.extend_from_slice(&returns[i * total_obs..i * total_obs + nn_params.window_size]);
     }
-    let risk = risk_matrix(&mut returns_active, active.len());
+    let risk = risk_matrix(&mut returns_active, active.len())?;
 
     // compute the risk-parity portfolio weights using the final budget vector
     let weights : Vector = ccd_riskparity(&risk, &budget);
