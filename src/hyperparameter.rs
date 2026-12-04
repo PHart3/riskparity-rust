@@ -111,8 +111,9 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
 	}
 	let risk : SymMatrix = risk_matrix(&mut returns_active, active.len());
 	// compute the normalized risk-parity portfolio weights using the final budget vector
-	let scale = budget.iter().sum::<f64>();
-	let weights : Vector = ccd_riskparity(&risk, &budget).iter().map(|&w| w / scale).collect();
+	let mut weights : Vector = ccd_riskparity(&risk, &budget);
+	let scale = weights.iter().sum::<f64>();
+	weights.iter_mut().for_each(|w| *w /= scale);
 
 	// use Welford's method to compute the mean and variance
 	let expected_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs + t]).sum();
