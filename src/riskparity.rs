@@ -180,8 +180,11 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
     let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
     let n_obs = nn_params.total_obs;
     let time_steps = nn_params.time_steps();
-    if time_steps < 2 || nn_params.train_steps == 0 {
-	bail!("insufficient training observations or steps");
+    if time_steps < 2 {
+	bail!("must have at least 2 time steps for training");
+    }
+    if nn_params.train_steps == 0 {
+	bail!("must have at least 1 training step");
     }
     let network = BudgetNN::new(n_assets, n_assets, layers, vb)?;
     let gamma = Var::from_slice(gamma_params, n_assets, &Device::Cpu)?;
