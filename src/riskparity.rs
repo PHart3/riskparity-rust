@@ -112,7 +112,10 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
 	clipped_budget.retain(|&b| b > 0.0);
 	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size)?;
 	// unnormalized risk-parity weights
-	let weights = ccd_riskparity(&risk, &clipped_budget);
+	let Some(weights) = ccd_riskparity(&risk, &clipped_budget) else {
+	    // ccd failed to converge, so skip this time step
+	    continue;
+	};
 	let scale = weights.iter().sum::<f64>();
 	scales.push(scale);
 	for n in 0..active.len() {
@@ -248,7 +251,7 @@ pub fn riskpar_portfolio(returns: &Matrix, gamma: &Vector, nn_params: &NNParams,
     let risk = risk_matrix(&mut returns_active, active.len())?;
 
     // compute the risk-parity portfolio weights using the final budget vector
-    let weights : Vector = ccd_riskparity(&risk, &budget);
+    let weights : Vector = ccd_riskparity(&risk, &budget).ok_or_else(|| candle_core::Error::msg("riskpar_portfolio: ccd failed to converge"))?;
     let scale = weights.iter().sum::<f64>();
 
     Ok((weights.iter().map(|w| *w / scale).collect(), active))

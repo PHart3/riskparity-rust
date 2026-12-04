@@ -111,7 +111,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
 	}
 	let risk : SymMatrix = risk_matrix(&mut returns_active, active.len())?;
 	// compute the normalized risk-parity portfolio weights using the final budget vector
-	let mut weights : Vector = ccd_riskparity(&risk, &budget);
+	let mut weights : Vector = ccd_riskparity(&risk, &budget).ok_or_else(|| Error::msg("sharpe_nn: ccd failed to converge"))?;
 	let scale = weights.iter().sum::<f64>();
 	weights.iter_mut().for_each(|w| *w /= scale);
 

@@ -39,7 +39,7 @@ pub fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector
     assert_eq!(budget.len(), risk_len, "budget vector has dim {}, while risk matrix has dim {}", budget.len(), risk_len);
     
     println!("running ccd_riskparity...");
-    let result = ccd_riskparity(&risk_matrix, &budget);
+    let result = ccd_riskparity(&risk_matrix, &budget).ok_or("ccd_riskparity failed to converge")?;
     let scale = result.iter().sum::<f64>();
     Ok(result.iter().map(|x| x / scale).collect())
 }

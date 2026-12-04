@@ -16,7 +16,7 @@ const TOL_G: f64 = 1e-8;
 const TOL_G_STAG: f64 = 1e-6;
 
 // returns the unnormalized weights of a risk-parity portfolio
-pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
+pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector> {
     let dim = budget.len();
     // extract variances from risk matrix
     let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();
@@ -67,7 +67,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	    expect("dim is zero");
 	if grad_accuracy < TOL_G * budget_sum {
 	    println!("ccd successfully converged");
-	    return weights;
+	    return Some(weights);
 	}
 	
 	if grad_accuracy < grad_accuracy_best_found {
@@ -84,7 +84,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	    stag += 1 ;
 	    if stag >= STAG && grad_accuracy < TOL_G_STAG * budget_sum {
 		println!("ccd stagnated near the optimal point, with peak accuracy {:.3e}", grad_accuracy_best_found);
-		return weights_best_found;
+		return Some(weights_best_found);
 	    }
 	} else {
 	    stag = 0;
@@ -93,7 +93,7 @@ pub fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Vector {
 	// return if iteration limit is reached
 	if count == TOTAL_STEPS {
 	    println!("ccd failed to converge with peak accuracy {:.3e}", grad_accuracy_best_found);
-	    return weights_best_found;
+	    return None;
 	}
     }
 }
