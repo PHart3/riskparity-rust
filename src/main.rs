@@ -7,7 +7,7 @@ mod lin_alg;
 mod neural;
 mod riskparity;
 
-use std::{fs::File, io, num::NonZeroUsize, path::Path};
+use std::{fs::{self, File}, io, num::NonZeroUsize, path::{Path, PathBuf}};
 
 use clap::{CommandFactory, FromArgMatches, Parser, parser::ValueSource};
 use crate::data::returns_from_dataframe;
@@ -34,6 +34,10 @@ struct Args {
     /// Python file containing the returns DataFrame
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py"))]
     returns_path: String,
+
+    /// CSV destination for the final asset indices and weights
+    #[arg(long, default_value = "output/computed_weights.csv")]
+    output: PathBuf,
 
     /// Number of observations in each lookback window
     #[arg(long, default_value = "30")]
@@ -130,6 +134,23 @@ fn load_hyperparameters(path: &Path) -> Result<Option<Args>, Box<dyn std::error:
     Ok(Some(Args::try_parse_from(std::iter::once(String::from("riskparity-rust")).chain(flags))?))
 }
 
+fn save_portfolio(path: &Path, weights: &[f64], active: &[usize]) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let directory = directory.unwrap_or(Path::new("."));
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    {
+        let mut writer = csv::Writer::from_writer(file.as_file_mut());
+        writer.write_record(["asset_index", "weight"])?;
+        for (asset, weight) in active.iter().zip(weights) {
+            writer.write_record([asset.to_string(), weight.to_string()])?;
+        }
+        writer.flush()?;
+    }
+    file.persist(path)?;
+    Ok(())
+}
+
 // runner for the risk parity portfolio optimization
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let matches = Args::command().get_matches();
@@ -146,14 +167,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("Saved hyperparameters to {}", saved_path.display());
         (gamma_init, params, lambda_reg)
     } else {
-        let args = if has_manual_settings {
-            args
+        let saved_args = if has_manual_settings {
+            None
         } else {
             load_hyperparameters(&saved_path)
                 .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
-                .unwrap_or(args)
         };
-        let window_size = args.window_size.get();
+        let training_args = saved_args.as_ref().unwrap_or(&args);
+        let window_size = training_args.window_size.get();
         if window_size >= rows {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -163,20 +184,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let params = NNParams::new(
             window_size,
             rows,
-            args.train_steps.get(),
-            args.lr_theta,
-            args.lr_gamma,
-            args.decay,
-            args.decay_period.get(),
-            args.hidden_width.get(),
+            training_args.train_steps.get(),
+            training_args.lr_theta,
+            training_args.lr_gamma,
+            training_args.decay,
+            training_args.decay_period.get(),
+            training_args.hidden_width.get(),
         );
-        let lambda_reg = args.lambda_reg.unwrap_or(1e-4_f64.min(0.25 / args.lr_theta));
-        (args.gamma_init, params, lambda_reg)
+        let lambda_reg = training_args.lambda_reg.unwrap_or(1e-4_f64.min(0.25 / training_args.lr_theta));
+        (training_args.gamma_init, params, lambda_reg)
     };
     let gamma = vec![gamma_init; n_assets];
 
     let (weights, active) = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
     assert_eq!(weights.len(), active.len());
+    save_portfolio(&args.output, &weights, &active)
+        .map_err(|error| format!("Could not save {}: {error}", args.output.display()))?;
     for (w, a) in weights.iter().zip(active.iter()) {
 	println!("Weight: {:.6}, Asset: {}", w, a);
     } 
