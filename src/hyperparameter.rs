@@ -46,7 +46,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
     let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let widths: Vec<usize> = hidden_width.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let windows: Vec<usize> = window_size.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let lambda_fractions: Vec<f64> = Open01.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+    let lambda_fractions: Vector = Open01.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
     let draws = (
         sample(gamma_init)?,
         steps,
@@ -65,7 +65,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
         .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width, window_size, lambda_fraction)| {
             let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
             let gamma_v = vec![gamma_init; n_assets];
-            let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_width);
+            let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, vec![hidden_width]);
 	    // we average over multiple trials to reduce dependence on the random initialization of the neural network weights
 	    let mut score = 0.0;
 	    for _ in 0..SHARPE_TRIALS {
@@ -92,7 +92,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
     let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
-    let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
+    let layers: Vec<_> = nn_params.hidden_widths.iter().map(|&width| (width, leaky_relu as ActivationFn)).collect();
 
     // clip the returns to the validation window
     let returns_clipped : Matrix = returns.iter().enumerate()
@@ -100,7 +100,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..*nn_params };
+    let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..nn_params.clone() };
     let (network, gamma_learned) = risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window

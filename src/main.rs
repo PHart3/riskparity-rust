@@ -17,7 +17,7 @@ use crate::riskparity::riskpar_portfolio;
 
 const HYPERPARAMETER_NAMES: [&str; 9] = [
     "window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period",
-    "gamma_init", "hidden_width", "lambda_reg",
+    "gamma_init", "hidden_widths", "lambda_reg",
 ];
 
 /// Compute risk parity portfolio weights.
@@ -71,13 +71,27 @@ struct Args {
     #[arg(long, default_value_t = 0.5)]
     gamma_init: f64,
 
-    /// Number of units in the hidden layer
-    #[arg(long, default_value = "32")]
-    hidden_width: NonZeroUsize,
+    /// Comma-separated neuron counts for one to three hidden layers
+    #[arg(long, default_value = "32", value_parser = parse_hidden_widths)]
+    hidden_widths: HiddenWidths,
 
     /// L2 regularization coefficient in (0, 1 / (2 * lr_theta)). Defaults to min(1e-4, 1 / (4 * lr_theta)).
     #[arg(long)]
     lambda_reg: Option<f64>,
+}
+
+#[derive(Clone)]
+struct HiddenWidths(Vec<usize>);
+
+fn parse_hidden_widths(value: &str) -> Result<HiddenWidths, String> {
+    let widths: Vec<usize> = value.split(',')
+        .map(|width| width.trim().parse::<NonZeroUsize>().map(NonZeroUsize::get))
+        .collect::<Result<_, _>>()
+        .map_err(|_| "hidden widths must be positive integers")?;
+    if !(1..=3).contains(&widths.len()) {
+        return Err("specify one to three hidden widths".into());
+    }
+    Ok(HiddenWidths(widths))
 }
 
 fn parse_decay(value: &str) -> Result<f64, String> {
@@ -103,7 +117,7 @@ fn save_hyperparameters(path: &Path, gamma_init: f64, params: &NNParams, lambda_
             params.decay.to_string(),
             params.decay_period.to_string(),
             gamma_init.to_string(),
-            params.hidden_width.to_string(),
+            params.hidden_widths.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
             lambda_reg.to_string(),
         ])?;
         writer.flush()?;
@@ -189,7 +203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             training_args.lr_gamma,
             training_args.decay,
             training_args.decay_period.get(),
-            training_args.hidden_width.get(),
+            training_args.hidden_widths.0.clone(),
         );
         let lambda_reg = training_args.lambda_reg.unwrap_or(1e-4_f64.min(0.25 / training_args.lr_theta));
         (training_args.gamma_init, params, lambda_reg)

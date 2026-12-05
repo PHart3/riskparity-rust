@@ -9,6 +9,7 @@ pub(crate) fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
     candle_nn::ops::leaky_relu(x, 0.1)
 }
 
+#[derive(Clone)]
 pub struct NNParams {
     pub(crate) window_size: usize, // lookback window size
     pub(crate) total_obs: usize, // total number of historical observations
@@ -17,12 +18,13 @@ pub struct NNParams {
     pub(crate) lr_gamma: f64, // learning rate for gamma parameters
     pub(crate) decay: f64, // learning rate decay factor
     pub(crate) decay_period: usize, // number of steps before applying decay
-    pub(crate) hidden_width: usize, // number of units in the hidden layer
+    pub(crate) hidden_widths: Vec<usize>, // numbers of neurons in the hidden layers
 }
 
 impl NNParams {
-    pub(crate) fn new(ws: usize, tobs: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hw: usize) -> Self {
+    pub(crate) fn new(ws: usize, tobs: usize, trs: usize, lrt: f64, lrg: f64, d: f64, dp: usize, hw: Vec<usize>) -> Self {
 	assert!(ws > 0 && ws < tobs, "window size must be positive and less than total observations");
+	assert!((1..=3).contains(&hw.len()), "hidden widths must be non-empty and at most 3 layers");
 	Self {
 	    window_size: ws,
 	    total_obs: tobs,
@@ -31,7 +33,7 @@ impl NNParams {
 	    lr_gamma: lrg,
 	    decay: d,
 	    decay_period: dp,
-	    hidden_width: hw,
+	    hidden_widths: hw,
 	}
     }
     pub(crate) fn time_steps(&self) -> usize {
