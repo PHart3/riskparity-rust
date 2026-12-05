@@ -95,22 +95,21 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
-    let mut weights_ratios : Vec<Vector> = Vec::with_capacity(time_steps);
-    let mut scales : Vector = Vec::with_capacity(time_steps);
+    let mut weights_ratios : Vec<Vector> = Vec::new();
+    let mut scales : Vector = Vec::new();
 
-    let mut actives : Vec<Vec<usize>> = Vec::with_capacity(time_steps);
-    let mut profits : Vector = Vec::with_capacity(time_steps);
+    let mut actives : Vec<Vec<usize>> = Vec::new();
+    let mut profits : Vector = Vec::new();
 
     assert_eq!(returns.len() % total_obs, 0);
     let n_assets = returns.len() / total_obs;
-    let mut budget_tensors : Vec<Tensor> = Vec::with_capacity(time_steps);
+    let mut budget_tensors : Vec<Tensor> = Vec::new();
     
     for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
-	budget_tensors.push(budget_tensor);
 	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
 	if active.is_empty() {
 	    // no active assets, skip this time step
@@ -134,27 +133,29 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
 	    *r -= profit;
 	}
 	let risk_solve = try_pos_def_solver(&risk, &mut returns)?;
+	budget_tensors.push(budget_tensor);
 	// each column of weights_ratios corresponds to a time step, each row corresponds to an active asset
 	weights_ratios.push((0..active.len()).map(|n| risk_solve[n] / weights[n]).collect());
 	actives.push(active);
 	// Welford's method for online variance computation
 	let delta = profit - mean;
-	mean += delta / (t as f64);
+	mean += delta / profits.len() as f64;
 	variance += delta * (profit - mean);
     }
-    variance /= time_steps as f64;
-    if variance <= 0.0 {
+    let valid_steps = profits.len();
+    if valid_steps < 2 || variance <= 0.0 {
 	return None;
     }
+    variance /= valid_steps as f64;
     let std_dev = variance.sqrt();
-    let mut adjoints : Matrix = vec![0.0; n_assets * time_steps];
-    for t in 0..time_steps {
-	let quot : f64 = (1.0 - mean * (profits[t] - mean) / variance) / (std_dev * scales[t] * time_steps as f64);
+    let mut adjoints : Matrix = vec![0.0; n_assets * valid_steps];
+    for t in 0..valid_steps {
+	let quot : f64 = (1.0 - mean * (profits[t] - mean) / variance) / (std_dev * scales[t] * valid_steps as f64);
 	for (i, &a) in actives[t].iter().enumerate() {
 	    adjoints[t * n_assets + a] = quot * weights_ratios[t][i];
 	}
     }
-    let adjoint_tensor = Tensor::from_vec(adjoints, (time_steps, n_assets), &Device::Cpu).expect("adjoints_tensor creation failed");
+    let adjoint_tensor = Tensor::from_vec(adjoints, (valid_steps, n_assets), &Device::Cpu).expect("adjoints_tensor creation failed");
     let budget_tensor = Tensor::stack(&budget_tensors, 0).expect("budget_tensor creation failed");
     Some((adjoint_tensor, budget_tensor, mean / std_dev))
 }

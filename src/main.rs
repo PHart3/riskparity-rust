@@ -7,17 +7,29 @@ mod lin_alg;
 mod neural;
 mod riskparity;
 
-use std::{io, num::NonZeroUsize};
+use std::{fs::File, io, num::NonZeroUsize, path::Path};
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser, parser::ValueSource};
 use crate::data::returns_from_dataframe;
 use crate::hyperparameter::hyperparam_optimize;
 use crate::neural::NNParams;
 use crate::riskparity::riskpar_portfolio;
 
-// CLI argument parser
+const HYPERPARAMETER_NAMES: [&str; 9] = [
+    "window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period",
+    "gamma_init", "hidden_width", "lambda_reg",
+];
+
+/// Compute risk parity portfolio weights.
+///
+/// Use --search-hyperparameters to find and save training settings. For example,
+/// if --returns-path points to data/returns.py, the settings are saved to
+/// data/returns.hyperparameters.csv.
+///
+/// A regular run loads those saved settings if the CSV exists. If the CSV is
+/// missing or you pass a training option such as --train-steps, the run uses
+/// the training options you supply and the defaults shown below for the rest.
 #[derive(Parser)]
-#[command(about = "Compute risk parity portfolio weights")]
 struct Args {
     /// Python file containing the returns DataFrame
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py"))]
@@ -27,11 +39,8 @@ struct Args {
     #[arg(long, default_value = "30")]
     window_size: NonZeroUsize,
 
-    /// Search for training hyperparameters using the historical returns
-    #[arg(
-        long,
-        conflicts_with_all = ["window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period", "gamma_init", "hidden_width", "lambda_reg"]
-    )]
+    /// Search for training settings and save them beside the returns file
+    #[arg(long, conflicts_with_all = HYPERPARAMETER_NAMES)]
     search_hyperparameters: bool,
 
     /// Number of training steps
@@ -76,13 +85,74 @@ fn parse_decay(value: &str) -> Result<f64, String> {
     }
 }
 
+fn save_hyperparameters(path: &Path, gamma_init: f64, params: &NNParams, lambda_reg: f64) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let mut file = tempfile::NamedTempFile::new_in(directory.unwrap_or(Path::new(".")))?;
+    {
+        let mut writer = csv::Writer::from_writer(file.as_file_mut());
+        writer.write_record(HYPERPARAMETER_NAMES)?;
+        writer.write_record([
+            params.window_size.to_string(),
+            params.train_steps.to_string(),
+            params.lr_theta.to_string(),
+            params.lr_gamma.to_string(),
+            params.decay.to_string(),
+            params.decay_period.to_string(),
+            gamma_init.to_string(),
+            params.hidden_width.to_string(),
+            lambda_reg.to_string(),
+        ])?;
+        writer.flush()?;
+    }
+    file.persist(path)?;
+    Ok(())
+}
+
+fn load_hyperparameters(path: &Path) -> Result<Option<Args>, Box<dyn std::error::Error>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut reader = csv::Reader::from_reader(file);
+    if !reader.headers()?.iter().eq(HYPERPARAMETER_NAMES) {
+        return Err("unexpected hyperparameter columns".into());
+    }
+    let mut records = reader.records();
+    let values = records.next().transpose()?.ok_or("missing hyperparameter row")?;
+    if records.next().is_some() {
+        return Err("expected exactly one hyperparameter row".into());
+    }
+    // Pass the saved values through the same parsers used for explicit flags.
+    let flags = HYPERPARAMETER_NAMES.iter().zip(values.iter()).map(|(name, value)| {
+        format!("--{}={value}", name.replace('_', "-"))
+    });
+    Ok(Some(Args::try_parse_from(std::iter::once(String::from("riskparity-rust")).chain(flags))?))
+}
+
 // runner for the risk parity portfolio optimization
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    let has_manual_settings = HYPERPARAMETER_NAMES.iter().any(|name| {
+        matches.value_source(name) == Some(ValueSource::CommandLine)
+    });
+    let saved_path = Path::new(&args.returns_path).with_extension("hyperparameters.csv");
     let (returns, rows, n_assets) = returns_from_dataframe(&args.returns_path)?;
     let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
-        hyperparam_optimize(&returns, rows, n_assets)?
+        let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, rows, n_assets)?;
+        save_hyperparameters(&saved_path, gamma_init, &params, lambda_reg)
+            .map_err(|error| format!("Could not save {}: {error}", saved_path.display()))?;
+        eprintln!("Saved hyperparameters to {}", saved_path.display());
+        (gamma_init, params, lambda_reg)
     } else {
+        let args = if has_manual_settings {
+            args
+        } else {
+            load_hyperparameters(&saved_path)
+                .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
+                .unwrap_or(args)
+        };
         let window_size = args.window_size.get();
         if window_size >= rows {
             return Err(io::Error::new(

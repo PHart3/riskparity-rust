@@ -15,6 +15,8 @@ const MIN_LOOKBACK: usize = 30;
 // minimum number of training steps
 const MIN_TRAINING: usize = 150;
 
+// number of hyperparameter configurations to sample
+const SAMPLE_COUNT: usize = 100;
 // number of trials to perform for each hyperparameter configuration
 const SHARPE_TRIALS: usize = 10;
 
@@ -35,8 +37,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
     let hidden_width = Uniform::new_inclusive(16_usize, 64)?;
     let lambda_reg_max = 1e-1_f64;
 
-    // we take 100 sample tuples assuming a uniform distribution for each hyperparameter
-    const SAMPLE_COUNT: usize = 100;
+    // we take SAMPLE_COUNT sample tuples assuming a uniform distribution for each hyperparameter
     let sample = |range: Range<f64>| {
         Tensor::rand(range.start, range.end, SAMPLE_COUNT, &Device::Cpu)?.to_vec1::<f64>()
     };
@@ -59,16 +60,16 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
     );
 
     // we perform a parallel grid search over the hyperparameter space using rayon
-    let mut best = draws
+    let best = draws
         .into_par_iter()
         .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width, window_size, lambda_fraction)| {
             let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
             let gamma_v = vec![gamma_init; n_assets];
-            let mut params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_width);
+            let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_width);
 	    // we average over multiple trials to reduce dependence on the random initialization of the neural network weights
 	    let mut score = 0.0;
 	    for _ in 0..SHARPE_TRIALS {
-		score += sharpe_nn(returns, &gamma_v, &mut params, lambda_reg)?;
+		score += sharpe_nn(returns, &gamma_v, &params, lambda_reg)?;
 	    }
             if !score.is_finite() {
                 bail!("Sharpe ratio must be finite");
@@ -84,13 +85,11 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
         })
         .expect("error found for each of the 100 configurations")?;
 
-    //retore the original total_obs value in the best NNParams
-    (best.1).1.total_obs = rows;
     Ok(best.1)
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
-fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_reg: f64) -> Result<f64> {
+fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
     let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers : Vec<(usize, ActivationFn)> = vec![(nn_params.hidden_width, leaky_relu)];
@@ -101,8 +100,8 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &mut NNParams, lambda_
     let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    nn_params.total_obs -= VALIDATION_WINDOW; // we only use the returns outside the validation window for training
-    let (network, gamma_learned) = risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, nn_params, lambda_reg)?;    
+    let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..*nn_params };
+    let (network, gamma_learned) = risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
