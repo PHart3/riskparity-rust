@@ -66,7 +66,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 	);
 
 	// we perform a parallel grid search over the hyperparameter space using rayon
-	let (total_sharpe, best_sharpe) = draws
+	let Some(Ok((count, total_sharpe, (best_sharpe, best_sharpe_params)))) = draws
 	    .into_par_iter()
 	    .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_widths, window_size, lambda_fraction)| {
 		let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
@@ -81,18 +81,27 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 		    bail!("Sharpe ratio must be finite");
 		}
 		score /= SHARPE_TRIALS as f64;
-		Ok::<_, Error>((score, (gamma_init, params, lambda_reg)))
+		Ok::<_, Error>((1usize, score, (score, (gamma_init, params, lambda_reg))))
 	    })
-	    // we compute the sum of all Sharpe scores as well as the best individual Sharpe score
+	    // we compute the number of valid Sharpe scores, their sum, and the best individual Sharpe score
 	    .reduce_with(|left, right| match (left, right) {
-		(Ok((t1, b1)), Ok((t2, b2))) => Ok((t1 + t2, if b1.0 > b2.0 { b1 } else { b2 })),
-		(Err(e), _) | (_, Err(e)) => Err(e),
+		(Ok((l_count, l_score, l_best)), Ok((r_count, r_score, r_best))) =>
+		    Ok((l_count + r_count, l_score + r_score, if l_best.0 > r_best.0 { l_best } else { r_best })),
+		(t@Ok(_), Err(_)) => t,
+		(_, right) => right,
 	    })
-	    .expect("error found for each one of the 100 configurations")?;
+	else {
+	    eprintln!("all hyperparameter configurations failed to produce a valid Sharpe ratio at {} hidden layers", n_layers);
+	    continue;
+	};
 
-	if total_sharpe > best_score {
-	    best_score = total_sharpe;
-	    best_hyperparams = vec![best_sharpe];
+	let avg_sharpe = total_sharpe / (count as f64);
+
+	println!("Depth {}: average Sharpe = {:.6}, best Sharpe = {:.6}, successful draws = {}", n_layers, avg_sharpe, best_sharpe, count);
+	
+	if avg_sharpe > best_score {
+	    best_score = avg_sharpe;
+	    best_hyperparams = vec![best_sharpe_params];
 	}
     }
     // we return the hyperparameters that together produce the highest average Sharpe score across the SHARPE_TRIALS trials

@@ -103,23 +103,27 @@ fn parse_decay(value: &str) -> Result<f64, String> {
     }
 }
 
+fn hyperparameter_values(gamma_init: f64, params: &NNParams, lambda_reg: f64) -> [String; HYPERPARAMETER_NAMES.len()] {
+    [
+        params.window_size.to_string(),
+        params.train_steps.to_string(),
+        params.lr_theta.to_string(),
+        params.lr_gamma.to_string(),
+        params.decay.to_string(),
+        params.decay_period.to_string(),
+        gamma_init.to_string(),
+        params.hidden_widths.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
+        lambda_reg.to_string(),
+    ]
+}
+
 fn save_hyperparameters(path: &Path, gamma_init: f64, params: &NNParams, lambda_reg: f64) -> Result<(), Box<dyn std::error::Error>> {
     let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty());
     let mut file = tempfile::NamedTempFile::new_in(directory.unwrap_or(Path::new(".")))?;
     {
         let mut writer = csv::Writer::from_writer(file.as_file_mut());
         writer.write_record(HYPERPARAMETER_NAMES)?;
-        writer.write_record([
-            params.window_size.to_string(),
-            params.train_steps.to_string(),
-            params.lr_theta.to_string(),
-            params.lr_gamma.to_string(),
-            params.decay.to_string(),
-            params.decay_period.to_string(),
-            gamma_init.to_string(),
-            params.hidden_widths.iter().map(usize::to_string).collect::<Vec<_>>().join(","),
-            lambda_reg.to_string(),
-        ])?;
+        writer.write_record(hyperparameter_values(gamma_init, params, lambda_reg))?;
         writer.flush()?;
     }
     file.persist(path)?;
@@ -209,6 +213,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (training_args.gamma_init, params, lambda_reg)
     };
     let gamma = vec![gamma_init; n_assets];
+
+    println!("Hyperparameters used");
+    let values = hyperparameter_values(gamma_init, &params, lambda_reg);
+    for (name, value) in HYPERPARAMETER_NAMES.into_iter().zip(values) {
+        println!("  {name} = {value}");
+    }
 
     let (weights, active) = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
     assert_eq!(weights.len(), active.len());
