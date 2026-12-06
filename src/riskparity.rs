@@ -104,7 +104,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     let n_assets = returns.len() / total_obs;
     let mut budget_tensors : Vec<Tensor> = Vec::new();
 
-    // the max number of repeated random gate attempts required to ensure that the probability of rejecting a training step is at most 10^-6
+    // the number of repeated random gate attempts sufficient to ensure that the probability of all-zero gates at each time step is at most 10^-6
     // assuming that the probability that all gates close at once is at most 0.1
     let alpha: f64 = 1e-6;
     let p_max: f64 = 0.1;
@@ -113,15 +113,15 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
-	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
+	let mut budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
 	let mut active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
 	if active.is_empty() {
 	    // no active assets, so retry with a new random noise tensor
-	    let mut attempts = 0;
+	    let mut attempts = 1;
 	    while active.is_empty() && attempts < max_attempts {
 		let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
-		let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
+		budget_tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 		clipped_budget = budget_tensor.to_vec1::<f64>().unwrap();
 		active = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
 		attempts += 1;

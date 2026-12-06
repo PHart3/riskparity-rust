@@ -107,7 +107,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 	}
     }
     // we return the hyperparameters that together produce the highest average Sharpe score across the SHARPE_TRIALS trials
-    Ok(best_hyperparams.into_iter().next().expect("no hyperparameters found during optimization"))
+    best_hyperparams.into_iter().next().ok_or_else(|| "no hyperparameters found during optimization".into())
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
