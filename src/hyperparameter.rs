@@ -18,74 +18,85 @@ const MIN_TRAINING: usize = 150;
 // number of hyperparameter configurations to sample
 const SAMPLE_COUNT: usize = 100;
 // number of trials to perform for each hyperparameter configuration
-const SHARPE_TRIALS: usize = 10;
+const SHARPE_TRIALS: usize = 20;
 
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
 pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
 			   -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
     assert!(rows >= VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, "need at least {} rows of returns for hyperparameter optimization",
 	    VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING);
-    let window_size = Uniform::new_inclusive(MIN_LOOKBACK, rows - VALIDATION_WINDOW - MIN_TRAINING)?;
-    // hyperparameter ranges
-    // Bracket the CLI defaults, with wider ranges for the two learning rates.
-    let gamma_init = 0.25..0.75;
-    let train_steps = Uniform::new_inclusive(5_usize, 20)?;
-    let lr_theta = 15.0..300.0;
-    let lr_gamma = 1.0..20.0;
-    let decay = 0.8..0.99;
-    let decay_period = Uniform::new_inclusive(2_usize, 4)?; // decay kicks in even on the shortest run
-    let hidden_width = Uniform::new_inclusive(16_usize, 64)?;
-    let lambda_reg_max = 1e-1_f64;
 
-    // we take SAMPLE_COUNT sample tuples assuming a uniform distribution for each hyperparameter
-    let sample = |range: Range<f64>| {
-        Tensor::rand(range.start, range.end, SAMPLE_COUNT, &Device::Cpu)?.to_vec1::<f64>()
-    };
-    let mut rng = rand::rng();
-    let steps: Vec<usize> = train_steps.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let widths: Vec<usize> = hidden_width.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let windows: Vec<usize> = window_size.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let lambda_fractions: Vector = Open01.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-    let draws = (
-        sample(gamma_init)?,
-        steps,
-        sample(lr_theta)?,
-        sample(lr_gamma)?,
-        sample(decay)?,
-        periods,
-        widths,
-        windows,
-        lambda_fractions,
-    );
+    // we perform the random grid search for each number of hidden layers (1, 2, or 3)
+    let mut best_score = f64::NEG_INFINITY;
+    let mut best_hyperparams = vec![];
+    for n_layers in 1..=3 {
+	let window_size = Uniform::new_inclusive(MIN_LOOKBACK, rows - VALIDATION_WINDOW - MIN_TRAINING)?;
+	// hyperparameter ranges
+	// Bracket the CLI defaults, with wider ranges for the two learning rates.
+	let gamma_init = 0.25..0.75;
+	let train_steps = Uniform::new_inclusive(5_usize, 20)?;
+	let lr_theta = 15.0..300.0;
+	let lr_gamma = 1.0..20.0;
+	let decay = 0.8..0.99;
+	let decay_period = Uniform::new_inclusive(2_usize, 4)?; // decay kicks in even on the shortest run
+	let hidden_width = Uniform::new_inclusive(16_usize, 64)?;
+	let lambda_reg_max = 1e-1_f64;
 
-    // we perform a parallel grid search over the hyperparameter space using rayon
-    let best = draws
-        .into_par_iter()
-        .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_width, window_size, lambda_fraction)| {
-            let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
-            let gamma_v = vec![gamma_init; n_assets];
-            let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, vec![hidden_width]);
-	    // we average over multiple trials to reduce dependence on the random initialization of the neural network weights
-	    let mut score = 0.0;
-	    for _ in 0..SHARPE_TRIALS {
-		score += sharpe_nn(returns, &gamma_v, &params, lambda_reg)?;
-	    }
-            if !score.is_finite() {
-                bail!("Sharpe ratio must be finite");
-            }
-	    score /= SHARPE_TRIALS as f64;
-            Ok::<_, Error>((score, (gamma_init, params, lambda_reg)))
-        })
-        // we return the hyperparameters that together produce the highest Sharpe ratio at the latest time step
-        .reduce_with(|left, right| match (left, right) {
-            (Ok(a), Ok(b)) => Ok(if a.0 >= b.0 { a } else { b }),
-            (ok @ Ok(_), Err(_)) => ok,
-            (Err(_), right) => right,
-        })
-        .expect("error found for each of the 100 configurations")?;
+	// we take SAMPLE_COUNT sample tuples assuming a uniform distribution for each hyperparameter
+	let sample = |range: Range<f64>| {
+	    Tensor::rand(range.start, range.end, SAMPLE_COUNT, &Device::Cpu)?.to_vec1::<f64>()
+	};
+	let mut rng = rand::rng();
+	let steps: Vec<usize> = train_steps.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+	let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+	// take SAMPLE_COUNT samples of hidden-length tuples according to the number of hidden layers
+	let widths: Vec<Vec<usize>> = (0..SAMPLE_COUNT).map(|_| (0..n_layers).map(|_| hidden_width.sample(&mut rng)).collect()).collect();
+	let windows: Vec<usize> = window_size.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+	let lambda_fractions: Vector = Open01.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
+	let draws = (
+	    sample(gamma_init)?,
+	    steps,
+	    sample(lr_theta)?,
+	    sample(lr_gamma)?,
+	    sample(decay)?,
+	    periods,
+	    widths,
+	    windows,
+	    lambda_fractions,
+	);
 
-    Ok(best.1)
+	// we perform a parallel grid search over the hyperparameter space using rayon
+	let (total_sharpe, best_sharpe) = draws
+	    .into_par_iter()
+	    .map(|(gamma_init, steps, lr_theta, lr_gamma, decay, period, hidden_widths, window_size, lambda_fraction)| {
+		let lambda_reg = lambda_fraction * lambda_reg_max.min(lambda_reg_upper_bound(lr_theta));
+		let gamma_v = vec![gamma_init; n_assets];
+		let params = NNParams::new(window_size, rows, steps, lr_theta, lr_gamma, decay, period, hidden_widths);
+		// we average over multiple trials to reduce dependence on the random initialization of the neural network weights
+		let mut score = 0.0;
+		for _ in 0..SHARPE_TRIALS {
+		    score += sharpe_nn(returns, &gamma_v, &params, lambda_reg)?;
+		}
+		if !score.is_finite() {
+		    bail!("Sharpe ratio must be finite");
+		}
+		score /= SHARPE_TRIALS as f64;
+		Ok::<_, Error>((score, (gamma_init, params, lambda_reg)))
+	    })
+	    // we compute the sum of all Sharpe scores as well as the best individual Sharpe score
+	    .reduce_with(|left, right| match (left, right) {
+		(Ok((t1, b1)), Ok((t2, b2))) => Ok((t1 + t2, if b1.0 > b2.0 { b1 } else { b2 })),
+		(Err(e), _) | (_, Err(e)) => Err(e),
+	    })
+	    .expect("error found for each one of the 100 configurations")?;
+
+	if total_sharpe > best_score {
+	    best_score = total_sharpe;
+	    best_hyperparams = vec![best_sharpe];
+	}
+    }
+    // we return the hyperparameters that together produce the highest average Sharpe score across the SHARPE_TRIALS trials
+    Ok(best_hyperparams.into_iter().next().expect("no hyperparameters found during optimization"))
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
@@ -101,7 +112,8 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
     let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..nn_params.clone() };
-    let (network, gamma_learned) = risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
+    let (network, gamma_learned) =
+	risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
