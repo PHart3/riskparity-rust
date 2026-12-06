@@ -1,9 +1,9 @@
 // LDLT decomposition and associated solvers for linear systems
 
-use crate::lin_alg::core::*;
+use super::core::{LowTriMatrix, SymMatrix, TOL, Vector, ident_mat_low_tri, max_diag_sym};
 
 // LDLT decomposition of a positive definite matrix
-pub(crate) fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> {
+fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> {
     let (mut l, mut d) : (LowTriMatrix, Vector) = (ident_mat_low_tri(dim), Vec::with_capacity(dim));
     let mut sum;
     for i in 0..dim {
@@ -34,7 +34,7 @@ pub(crate) fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix
 }
 
 // solver for diagonal linear system Dx = b
-pub(crate) fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
+fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
     let mut solution = Vec::new();
     let scale = diag.iter().map(|x| x.abs()).fold(0.0, f64::max).max(1.0);
     for (v, d) in vect.iter().zip(diag.iter()) {
@@ -48,7 +48,7 @@ pub(crate) fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
 
 // substitution solvers for full-rank triangular linear systems Ax = b
 
-pub(crate) fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
+fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = Vec::with_capacity(dim);
     let mut d : f64;
@@ -67,7 +67,7 @@ pub(crate) fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
 }
 
 // here we implicitly treat a given lower triangular matrix as its (upper triangular) transpose
-pub(crate) fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
+fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = vec![0.0; dim];
     let mut d : f64;

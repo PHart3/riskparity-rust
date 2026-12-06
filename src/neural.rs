@@ -3,14 +3,14 @@
 use candle_core::{Result, Tensor};
 use candle_nn::{linear, ops, Linear, Module, VarBuilder};
 
-pub type ActivationFn = fn(&Tensor) -> Result<Tensor>;
+pub(crate) type ActivationFn = fn(&Tensor) -> Result<Tensor>;
 
 pub(crate) fn leaky_relu(x: &Tensor) -> candle_core::Result<Tensor> {
     candle_nn::ops::leaky_relu(x, 0.1)
 }
 
 #[derive(Clone)]
-pub struct NNParams {
+pub(crate) struct NNParams {
     pub(crate) window_size: usize, // lookback window size
     pub(crate) total_obs: usize, // total number of historical observations
     pub(crate) train_steps: usize, // number of training steps
@@ -41,7 +41,7 @@ impl NNParams {
     }
 }
 
-pub struct BudgetNN {
+pub(crate) struct BudgetNN {
     pub(crate) hidden: Vec<(Linear, ActivationFn)>,
     pub(crate) output: Linear,
 }

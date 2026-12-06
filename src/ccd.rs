@@ -1,4 +1,4 @@
-pub use crate::lin_alg::core::*;
+use crate::lin_alg::core::{SymMatrix, Vector, quad_form};
 
 /*
 We compute the weights of a risk-parity portfolio from a given risk matrix and positive budget vector.

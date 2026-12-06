@@ -2,8 +2,10 @@
 // recall that the returns matrix is stored in reverse chronological order, i.e. the most recent returns are at the top
 
 use crate::ccd::ccd_riskparity;
-use crate::riskparity::*;
-use candle_core::{Error, bail};
+use crate::lin_alg::core::{Matrix, SymMatrix, Vector};
+use crate::neural::{ActivationFn, NNParams, budget_nn, leaky_relu};
+use crate::riskparity::{lambda_reg_upper_bound, risk_matrix, risk_par_drl_train};
+use candle_core::{Device, Error, IndexOp, Result, Tensor, bail};
 use rand::distr::{Distribution, Open01, Uniform};
 use rayon::prelude::*;
 use std::ops::Range;

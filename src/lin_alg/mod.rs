@@ -1,2 +1,2 @@
-pub mod core;
-pub mod ldlt;
+pub(crate) mod core;
+pub(crate) mod ldlt;

@@ -1,12 +1,11 @@
 // portfolio computation via deep reinforcement learning (drl) combined with cyclic coordinate descent (ccd)
 
-pub use crate::lin_alg::core::*;
-use crate::lin_alg::ldlt::*;
-pub use crate::neural::*;
 use crate::ccd::ccd_riskparity;
+use crate::lin_alg::core::{Matrix, SymMatrix, Vector, dot_prod, frob_normsqd_sym, matrix_gram_trace};
+use crate::lin_alg::ldlt::try_pos_def_solver;
+use crate::neural::{ActivationFn, BudgetNN, NNParams, budget_clipper, budget_nn, leaky_relu};
 
-pub use candle_core::{DType, Device, Result, Tensor, Var, IndexOp};
-use candle_core::bail;
+use candle_core::{DType, Device, IndexOp, Result, Tensor, Var, bail};
 use candle_nn::{Optimizer, SGD, VarBuilder, VarMap};
 
 // risk matrix computation via Ledoit-Wolf shrinkage

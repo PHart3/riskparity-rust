@@ -6,7 +6,7 @@ use tempfile::tempdir;
 use csv::ReaderBuilder;
 use std::num::ParseFloatError;
 
-pub(crate) fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
+fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
     let mut rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').from_path(budget_path);
     let budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
 	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).

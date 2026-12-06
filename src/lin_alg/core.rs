@@ -1,16 +1,16 @@
 // core linear algebra machinery
 
 // default tolerance level
-pub(crate) const TOL: f64 = 1e-10;
+pub(super) const TOL: f64 = 1e-10;
 
-pub type Vector = Vec<f64>;
+pub(crate) type Vector = Vec<f64>;
 
 /// Column-major dense matrix stored as a flat vector: entry (row, col) is at col * row_dim + row.
 /// Rectangular operations take the row dimension explicitly.
-pub type Matrix = Vector;
+pub(crate) type Matrix = Vector;
 
 // we represent symmetric matrices as lower row-major packed vectors
-pub type SymMatrix = Vec<f64>;
+pub(crate) type SymMatrix = Vec<f64>;
 
 // quadratic form x^TSx for a symmetric matrix S
 pub(crate) fn quad_form(mat : &SymMatrix, vec : &Vector) -> f64 {
@@ -31,7 +31,7 @@ pub(crate) fn quad_form(mat : &SymMatrix, vec : &Vector) -> f64 {
 }
 
 // max diagonal element of a symmetric matrix
-pub(crate) fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
+pub(super) fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
     let mut max : f64 = mat.first().unwrap_or(&0.0).abs();
     for i in 1..dim {
         let diag = mat[(i * i + 3 * i) / 2].abs();
@@ -43,10 +43,10 @@ pub(crate) fn max_diag_sym(mat : &SymMatrix, dim : usize) -> f64 {
 }
 
 // column-major lower triangular matrix stored as a flat vector
-pub type LowTriMatrix = Vector;
+pub(super) type LowTriMatrix = Vector;
 
 // lower triangular identity matrix
-pub(crate) fn ident_mat_low_tri(dim: usize) -> LowTriMatrix {
+pub(super) fn ident_mat_low_tri(dim: usize) -> LowTriMatrix {
     let mut result = Vec::new();
     for i in 0..dim {
         result.push(1.0);
