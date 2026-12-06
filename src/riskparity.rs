@@ -90,7 +90,7 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
 fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, network: &BudgetNN, gamma: &Tensor,
-		 time_steps: usize, total_obs: usize, window_size: usize) -> Option<(Tensor, Tensor, f64)> {
+		 time_steps: usize, train_steps: usize, total_obs: usize, window_size: usize) -> Option<(Tensor, Tensor, f64)> {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -103,16 +103,31 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     assert_eq!(returns.len() % total_obs, 0);
     let n_assets = returns.len() / total_obs;
     let mut budget_tensors : Vec<Tensor> = Vec::new();
+
+    // the max number of repeated random gate attempts required to ensure that the probability of rejecting a training run is at most 10^-6 
+    let m = train_steps * (time_steps - loop_start + 1);
+    let max_attempts = (6.0 + (m as f64).log10()).ceil() as usize;
     
     for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
-	let active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
+	let mut active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
 	if active.is_empty() {
-	    // no active assets, skip this time step
-	    continue;
+	    // no active assets, so retry with a new random noise tensor
+	    let mut attempts = 0;
+	    while active.is_empty() && attempts < max_attempts {
+		let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
+		let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
+		clipped_budget = budget_tensor.to_vec1::<f64>().unwrap();
+		active = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
+		attempts += 1;
+	    }
+	    if active.is_empty() {
+		// still no active assets after max_attempts, so return None to indicate failure
+		return None;
+	    }
 	}
 	clipped_budget.retain(|&b| b > 0.0);
 	let (mut risk, mut returns) = risk_and_return(&clipped_budget, &active, returns, t, total_obs, window_size)?;
@@ -183,7 +198,8 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
     if time_steps < 2 {
 	bail!("must have at least 2 time steps for training");
     }
-    if nn_params.train_steps == 0 {
+    let train_steps = nn_params.train_steps;
+    if train_steps == 0 {
 	bail!("must have at least 1 training step");
     }
     let network = BudgetNN::new(n_assets, n_assets, layers, vb)?;
@@ -194,15 +210,15 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
     let mut opt_gamma = SGD::new(vec![gamma.clone()], nn_params.lr_gamma)?;
 
     //training loop
-    let mut successful_steps = nn_params.train_steps;
-    for k in 0..nn_params.train_steps {
+    let mut successful_steps = train_steps;
+    for k in 0..train_steps {
 	// lower the learning rate over time
 	let decay = (nn_params.decay).powi((k / nn_params.decay_period) as i32);
 	opt_theta.set_learning_rate(nn_params.lr_theta * decay);
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
 	let Some((adjoints, budget_tensor, sharpe)) =
-	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
+	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, train_steps, n_obs, nn_params.window_size)
 	else {
 	    // Computing the backpropagation data failed.
 	    successful_steps -= 1;
