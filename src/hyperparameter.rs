@@ -1,5 +1,5 @@
 // hyperparameter optimization using supplied historical returns (in particular, the user has already chosen the asset universe)
-// recall that the returns matrix is stored in reverse chronological order, i.e. the most recent returns are at the top
+// recall that the returns matrix is stored in reverse chronological order, i.e., the most recent returns are at the top
 
 use crate::ccd::ccd_riskparity;
 use crate::lin_alg::core::{Matrix, SymMatrix, Vector};
@@ -51,7 +51,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 	let mut rng = rand::rng();
 	let steps: Vec<usize> = train_steps.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
 	let periods: Vec<usize> = decay_period.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
-	// take SAMPLE_COUNT samples of hidden-length tuples according to the number of hidden layers
+	// take SAMPLE_COUNT samples of hidden-width tuples according to the number of hidden layers
 	let widths: Vec<Vec<usize>> = (0..SAMPLE_COUNT).map(|_| (0..n_layers).map(|_| hidden_width.sample(&mut rng)).collect()).collect();
 	let windows: Vec<usize> = window_size.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();
 	let lambda_fractions: Vector = Open01.sample_iter(&mut rng).take(SAMPLE_COUNT).collect();

@@ -209,7 +209,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
     let mut opt_theta = SGD::new(theta.all_vars(), nn_params.lr_theta)?;
     let mut opt_gamma = SGD::new(vec![gamma.clone()], nn_params.lr_gamma)?;
 
-    //training loop
+    // training loop
     let mut successful_steps = train_steps;
     for k in 0..train_steps {
 	// lower the learning rate over time
