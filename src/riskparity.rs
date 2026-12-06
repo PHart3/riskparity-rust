@@ -105,14 +105,26 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     let mut budget_tensors : Vec<Tensor> = Vec::new();
 
     // the number of repeated random gate attempts sufficient to ensure that the probability of all-zero gates at each time step is at most 10^-6
-    // assuming that the probability that all gates close at once is at most 0.1
     let alpha: f64 = 1e-6;
-    let p_max: f64 = 0.1;
-    let max_attempts = (alpha.ln() / p_max.ln()).ceil() as usize;
+    let sigma: f64 = 0.1;
+    let log_p: f64 = gamma.to_vec1::<f64>().ok()?.iter()
+	.map(|&g| {
+	    let z = g / (sigma * std::f64::consts::SQRT_2);
+	    (0.5 * libm::erfc(z)).ln() }) // erfc is the complementary error function
+	.sum();
+    // log_p should be negative, since the probability of all-zero gates is less than 1.
+    if log_p >= 0.0 || log_p.is_nan() {
+	return None;
+    }
+    let max_attempts = (alpha.ln() / log_p).ceil().max(1.0) as usize;
+    // computational safeguard: if max_attempts is too large, return None to avoid excessive computation time
+    if max_attempts > 1000 {
+	return None;
+    }
     
     for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, returns_tens, t).expect("budget_nn (from Candle) failed");
-	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
+	let noise : Tensor = Tensor::randn(0.0_f64, sigma, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let mut budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
 	let mut active : Vec<usize> = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();
@@ -120,7 +132,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
 	    // no active assets, so retry with a new random noise tensor
 	    let mut attempts = 1;
 	    while active.is_empty() && attempts < max_attempts {
-		let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
+		let noise : Tensor = Tensor::randn(0.0_f64, sigma, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 		budget_tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 		clipped_budget = budget_tensor.to_vec1::<f64>().unwrap();
 		active = clipped_budget.iter().enumerate().filter_map(|(i, &b)| (b > 0.0).then_some(i)).collect();

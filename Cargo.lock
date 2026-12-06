@@ -1238,6 +1238,7 @@ dependencies = [
  "candle-nn",
  "clap",
  "csv",
+ "libm",
  "pyo3",
  "rand",
  "rayon",
