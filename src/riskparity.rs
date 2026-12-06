@@ -90,7 +90,7 @@ fn risk_and_return(budget: &Vector, active: &Vec<usize>, returns: &Matrix, time_
 // computes the adjoint and budget tensors for backpropagation from the historical returns and risk budget vector
 // also returns the Sharpe ratio
 fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, network: &BudgetNN, gamma: &Tensor,
-		 time_steps: usize, train_steps: usize, total_obs: usize, window_size: usize) -> Option<(Tensor, Tensor, f64)> {
+		 time_steps: usize, total_obs: usize, window_size: usize) -> Option<(Tensor, Tensor, f64)> {
     let mut mean : f64 = 0.0;
     let mut variance : f64 = 0.0;
 
@@ -104,9 +104,11 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     let n_assets = returns.len() / total_obs;
     let mut budget_tensors : Vec<Tensor> = Vec::new();
 
-    // the max number of repeated random gate attempts required to ensure that the probability of rejecting a training run is at most 10^-6 
-    let m = train_steps * (time_steps - loop_start + 1);
-    let max_attempts = (6.0 + (m as f64).log10()).ceil() as usize;
+    // the max number of repeated random gate attempts required to ensure that the probability of rejecting a training step is at most 10^-6
+    // assuming that the probability that all gates close at once is at most 0.1
+    let alpha: f64 = 1e-6;
+    let p_max: f64 = 0.1;
+    let max_attempts = (alpha.ln() / p_max.ln()).ceil() as usize;
     
     for t in loop_start..=time_steps {
 	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
@@ -218,7 +220,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
 	let Some((adjoints, budget_tensor, sharpe)) =
-	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, train_steps, n_obs, nn_params.window_size)
+	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
 	else {
 	    // Computing the backpropagation data failed.
 	    successful_steps -= 1;
