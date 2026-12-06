@@ -129,7 +129,7 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
     // we return the ratio of the former to the square root of the latter, i.e., the Sharpe ratio
-    let returns_tens : Tensor = Tensor::from_slice(&returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
+    let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
     let (mut mean_return, mut mean_variance) = (0.0, 0.0);
     for t in 0..VALIDATION_WINDOW {
 	let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, t + 1)?.to_vec1::<f64>()?).into_iter().enumerate()

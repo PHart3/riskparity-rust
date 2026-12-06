@@ -111,7 +111,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
     let max_attempts = (alpha.ln() / p_max.ln()).ceil() as usize;
     
     for t in loop_start..=time_steps {
-	let budget : Tensor = budget_nn(network, &returns_tens, t).expect("budget_nn (from Candle) failed");
+	let budget : Tensor = budget_nn(network, returns_tens, t).expect("budget_nn (from Candle) failed");
 	let noise : Tensor = Tensor::randn(0.0_f64, 0.1_f64, n_assets, &Device::Cpu).expect("noise tensor creation failed");
 	let budget_tensor : Tensor = budget_clipper(&budget, &noise, gamma).expect("budget_clipper (from Candle) failed");
 	let mut clipped_budget : Vector = budget_tensor.to_vec1::<f64>().unwrap();
@@ -220,7 +220,7 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
 	opt_gamma.set_learning_rate(nn_params.lr_gamma * decay);
 
 	let Some((adjoints, budget_tensor, sharpe)) =
-	    backprop_data(returns, returns_tens, loop_start, &network, &gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
+	    backprop_data(returns, returns_tens, loop_start, &network, gamma.as_tensor(), time_steps, n_obs, nn_params.window_size)
 	else {
 	    // Computing the backpropagation data failed.
 	    successful_steps -= 1;
