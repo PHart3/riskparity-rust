@@ -106,7 +106,8 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 	    best_hyperparams = vec![best_sharpe_params];
 	}
     }
-    // we return the hyperparameters that together produce the highest average Sharpe score across the SHARPE_TRIALS trials
+    // we choose the depth that produced the highest average Sharpe score across the SHARPE_TRIALS trials
+    // we then return the best hyperparameter configuration for that depth
     best_hyperparams.into_iter().next().ok_or_else(|| "no hyperparameters found during optimization".into())
 }
 
