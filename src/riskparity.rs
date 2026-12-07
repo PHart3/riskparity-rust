@@ -181,7 +181,7 @@ fn backprop_data(returns: &Matrix, returns_tens: &Tensor, loop_start: usize, net
 	variance += delta * (profit - mean);
     }
     let valid_steps = profits.len();
-    if valid_steps < 2 || variance <= 0.0 {
+    if valid_steps < 2 || !variance.is_finite() || variance <= 0.0 {
 	return None;
     }
     variance /= valid_steps as f64;
@@ -208,6 +208,9 @@ pub(crate) fn risk_par_drl_train(returns: &Matrix, returns_tens: &Tensor, loop_s
 				 gamma_params: &[f64], nn_params: &NNParams, lambda_reg : f64) -> Result<(BudgetNN, Tensor)> {
     if !nn_params.lr_theta.is_finite() || nn_params.lr_theta <= 0.0 {
         bail!("lr_theta must be finite and positive");
+    }
+    if !nn_params.lr_gamma.is_finite() || nn_params.lr_gamma <= 0.0 {
+        bail!("lr_gamma must be finite and positive");
     }
     let upper_bound = lambda_reg_upper_bound(nn_params.lr_theta);
     if !(lambda_reg > 0.0 && lambda_reg < upper_bound && lambda_reg.is_finite()) {
