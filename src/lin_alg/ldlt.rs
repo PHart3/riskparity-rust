@@ -10,6 +10,10 @@ fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> 
 	l[(i * (2 * dim - i + 1)) / 2] = 1.0;
     }
     let mut ind;
+    let scale = max_diag_sym(mat, dim);
+    if !scale.is_finite() || scale <= 0.0 {
+	return None;
+    }
     for i in 0..dim {
 	for j in 0..i {
 	    sum = 0.0;
@@ -26,7 +30,7 @@ fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> 
 	}
 	d.push(mat[(i * i + 3 * i) / 2] - sum);
 
-	if d[i] < TOL * max_diag_sym(mat, dim).max(1.0) {
+	if !d[i].is_finite() || d[i] <= TOL * scale {
 	    return None;
 	}
     }
@@ -36,10 +40,10 @@ fn ldlt_decomp(mat : &SymMatrix, dim : usize) -> Option<(LowTriMatrix, Vector)> 
 // solver for diagonal linear system Dx = b
 fn diag_solver(diag : &Vector, vect : &Vector) -> Vector {
     let mut solution = Vec::new();
-    let scale = diag.iter().map(|x| x.abs()).fold(0.0, f64::max).max(1.0);
+    let scale = diag.iter().map(|x| x.abs()).fold(0.0, f64::max);
     for (v, d) in vect.iter().zip(diag.iter()) {
-        if d.abs() < TOL * scale {
-            panic!("diag_solver: division by zero");
+        if !d.is_finite() || d.abs() <= TOL * scale {
+            panic!("diag_solver: invalid division by diagonal element");
         }
         solution.push(v / d);
     }
@@ -52,12 +56,12 @@ fn forw_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = Vec::with_capacity(dim);
     let mut d : f64;
-    let scale = mat.iter().map(|x| x.abs()).fold(0.0, f64::max).max(1.0);
+    let scale = mat.iter().map(|x| x.abs()).fold(0.0, f64::max);
     for j in 0..dim {
 	d = mat[(j * (2 * dim - j + 1)) / 2];
-	if d.abs() < TOL * scale {
-	    panic!("forw_subst: division by zero");
-	}
+	if !d.is_finite() || d.abs() <= TOL * scale {
+            panic!("forw_subst: invalid division by diagonal element");
+        }
 	solution.push(vect[j] / d);
 	for i in j + 1..dim {
 	    vect[i] -= solution[j] * mat[j * (2 * dim - j + 1) / 2 + (i - j)];
@@ -71,12 +75,12 @@ fn back_subst(mat : &LowTriMatrix, vect : &mut [f64]) -> Vector {
     let dim = vect.len();
     let mut solution = vec![0.0; dim];
     let mut d : f64;
-    let scale = mat.iter().map(|x| x.abs()).fold(0.0, f64::max).max(1.0);
+    let scale = mat.iter().map(|x| x.abs()).fold(0.0, f64::max);
     for j in (0..dim).rev() {
 	d = mat[(j * (2 * dim - j + 1)) / 2];
-	if d.abs() < TOL * scale {
-	    panic!("back_subst: division by zero");
-	}
+	if !d.is_finite() || d.abs() <= TOL * scale {
+            panic!("back_subst: invalid division by diagonal element");
+        }
 	solution[j] = vect[j] / d;
 	for i in 0..j {
 	    vect[i] -= solution[j] * mat[i * (2 * dim - i + 1) / 2 + (j - i)];
