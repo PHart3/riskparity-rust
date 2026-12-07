@@ -16,13 +16,18 @@ const TOL_G: f64 = 1e-8;
 const TOL_G_STAG: f64 = 1e-6;
 
 // returns the unnormalized weights of a risk-parity portfolio
-pub(crate) fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector> {
+pub(crate) fn ccd_riskparity(risk_unscaled: &SymMatrix, budget: &Vector) -> Option<Vector> {
     let dim = budget.len();
+    // scale the risk matrix to improve numerical stability
+    let trace = (0..dim).map(|n| risk_unscaled[(n * n + 3 * n) / 2]).sum::<f64>();
+    let scale =
+	if trace.is_finite() && trace > 0.0 { trace / (dim as f64) } else { println!("ccd: risk trace is non-finite or non-positive"); return None; };
+    let risk : SymMatrix = risk_unscaled.iter().map(|r| r / scale).collect();
     // extract variances from risk matrix
     let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();
     // initialize weights (dim will be positive here)
     let mut weights : Vector = vec![1.0 / (dim as f64); dim];
-    let mut portfolio_var : f64 = quad_form(risk, &weights);
+    let mut portfolio_var : f64 = quad_form(&risk, &weights);
     let mut risk_weights_rows = vec![0.0; dim];
     for n in 0..dim {
 	let row_idx = (n * n + n) / 2;
@@ -72,7 +77,8 @@ pub(crate) fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector
 	    expect("dim is zero");
 	if grad_accuracy < TOL_G * budget_sum {
 	    println!("ccd successfully converged");
-	    return Some(weights);
+	    // undo the scaling of the risk matrix
+	    return Some(weights.iter().map(|w| w / scale.sqrt()).collect());
 	}
 	
 	if grad_accuracy < grad_accuracy_best_found {
@@ -89,7 +95,8 @@ pub(crate) fn ccd_riskparity(risk: &SymMatrix, budget: &Vector) -> Option<Vector
 	    stag += 1 ;
 	    if stag >= STAG && grad_accuracy < TOL_G_STAG * budget_sum {
 		println!("ccd stagnated near the optimal point, with peak accuracy {:.3e}", grad_accuracy_best_found);
-		return Some(weights_best_found);
+		// undo the scaling of the risk matrix
+		return Some(weights_best_found.iter().map(|w| w / scale.sqrt()).collect());
 	    }
 	} else {
 	    stag = 0;
