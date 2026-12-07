@@ -24,10 +24,10 @@ const SHARPE_TRIALS: usize = 20;
 
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
 pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
-			   -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
-    assert!(rows >= VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, "need at least {} rows of returns for hyperparameter optimization",
-	    VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING);
-
+				  -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
+    if rows < VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING {
+	return Err(format!("not enough historical returns for hyperparameter optimization: need at least {} rows, got {}", VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, rows).into());
+    }	
     // we perform the random grid search for each number of hidden layers (1, 2, or 3)
     let mut best_score = f64::NEG_INFINITY;
     let mut best_hyperparams = vec![];
