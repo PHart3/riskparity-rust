@@ -3,8 +3,8 @@
 use pyo3::{exceptions::PyValueError, types::IntoPyDict, prelude::*};
 use crate::lin_alg::core::Matrix;
 
-// loads the `returns` DataFrame as a column-major matrix with its row and column counts
-pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usize)> {
+// loads the `returns` DataFrame as a column-major matrix with its row count and asset labels
+pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec<String>)> {
     Python::with_gil(|py| {
 	// retrieve the returns DataFrame while enforcing reverse chronological order
         let dataframe = py
@@ -40,6 +40,9 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usi
             }
         }
 
-        Ok((returns, rows, columns))
+        let tickers = dataframe.getattr("columns")?.try_iter()?
+            .map(|label| Ok(label?.str()?.to_str()?.to_owned()))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok((returns, rows, tickers))
     })
 }

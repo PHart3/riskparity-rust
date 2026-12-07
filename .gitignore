@@ -1,3 +1,11 @@
 *~
 /target
 /output
+
+*.tex
+*.aux
+*.gz
+*.log
+*.out
+*.pdf
+*.toc

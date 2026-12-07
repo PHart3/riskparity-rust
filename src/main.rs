@@ -173,7 +173,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         matches.value_source(name) == Some(ValueSource::CommandLine)
     });
     let saved_path = Path::new(&args.returns_path).with_extension("hyperparameters.csv");
-    let (returns, rows, n_assets) = returns_from_dataframe(&args.returns_path)?;
+    let (returns, rows, tickers) = returns_from_dataframe(&args.returns_path)?;
+    let n_assets = tickers.len();
     let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
         let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, rows, n_assets)?;
         save_hyperparameters(&saved_path, gamma_init, &params, lambda_reg)
@@ -233,8 +234,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("Could not save {}: {error}", output.display()))?;
     let _ = run_dir.keep();
     println!("Saved weights to {}", output.display());
-    for (w, a) in weights.iter().zip(active.iter()) {
-	println!("Weight: {:.6}, Asset: {}", w, a);
-    } 
+    for (weight, &asset) in weights.iter().zip(&active) {
+        println!("Weight: {weight:.6}, Asset: {}", tickers[asset]);
+    }
     Ok(())
 }
