@@ -8,22 +8,20 @@ use std::num::ParseFloatError;
 
 fn solve_from_csv(budget_path: &String, risk_path: &String) -> Result<Vector, Box<dyn std::error::Error>> {
     let mut rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').from_path(budget_path);
-    let budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
+    let mut budget : Vector = rdr?.records().last().ok_or("you have not provided a budget vector")??.into_iter().
 	map(|s| s.trim().parse::<f64>().map_err(<ParseFloatError as Into<Box<dyn std::error::Error>>>::into)).
 	collect::<Result<Vector, Box<dyn std::error::Error>>>()?;
     if budget.is_empty() {
-	panic!("you have not provided any budget data");
+        return Err("you have not provided any budget data".into());
     }
-    let mut sum : f64 = 0.0;
-    for b in &budget {
-	assert!(*b > 0.0, "every budget entry must be positive");
-	sum += *b;
-	if sum > 1.0 {
-	    panic!("budget sums to greater than 1");
-	}
+    if budget.iter().any(|b| !b.is_finite() || *b <= 0.0) {
+        return Err("every budget entry must be finite and positive".into());
     }
-    let diff : f64 = (1.0 - sum).abs();
-    assert!(diff <= TOL_O || diff <= TOL_W * sum.abs().max(1.0), "budget does not sum to 1");
+    let sum = budget.iter().sum::<f64>();
+    if (sum - 1.0).abs() > TOL_W {
+        return Err("budget does not sum to 1".into());
+    }
+    budget.iter_mut().for_each(|b| *b /= sum);
     
     rdr = ReaderBuilder::new().has_headers(false).delimiter(b' ').trim(csv::Trim::All).flexible(true).from_path(risk_path);
     let mut risk_len = 0;
@@ -73,6 +71,18 @@ fn vector_equal(actual: &Vector, expected: &Vector, tol: f64) {
     for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
         assert!((a - e).abs() < tol, "entry {i}: expected {e}, got {a}");
     }
+}
+
+#[test]
+fn equal_budget_sum_rounds_above_one() {
+    let dim = 9;
+    let mut risk = vec![0.0; dim * (dim + 1) / 2];
+    for asset in 0..dim {
+        risk[asset * (asset + 3) / 2] = 1.0;
+    }
+    let budget = vec![1.0 / dim as f64; dim];
+    let weights = solve_test_case(&risk, &budget);
+    vector_equal(&weights, &budget, 1e-7);
 }
 
 #[test]
