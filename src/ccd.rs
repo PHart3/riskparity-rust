@@ -20,8 +20,11 @@ pub(crate) fn ccd_riskparity(risk_unscaled: &SymMatrix, budget: &Vector) -> Opti
     let dim = budget.len();
     // scale the risk matrix to improve numerical stability
     let trace = (0..dim).map(|n| risk_unscaled[(n * n + 3 * n) / 2]).sum::<f64>();
-    let scale =
-	if trace.is_finite() && trace > 0.0 { trace / (dim as f64) } else { println!("ccd: risk trace is non-finite or non-positive"); return None; };
+    let scale = trace / (dim as f64);
+    if !(scale.is_finite() && scale > 0.0) {
+	println!("ccd: risk matrix is not positive definite");
+	return None;
+    }
     let risk : SymMatrix = risk_unscaled.iter().map(|r| r / scale).collect();
     // extract variances from risk matrix
     let var : Vector = (0..dim).map(|n| { let r = risk[(n * n + 3 * n) / 2]; assert!(r > 0.0, "variance of asset {} is zero", n); r }).collect();
