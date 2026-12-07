@@ -7,7 +7,7 @@ mod lin_alg;
 mod neural;
 mod riskparity;
 
-use std::{fs::{self, File}, io, num::NonZeroUsize, path::{Path, PathBuf}};
+use std::{fs::{self, File}, io, num::NonZeroUsize, path::Path};
 
 use clap::{CommandFactory, FromArgMatches, Parser, parser::ValueSource};
 use crate::data::returns_from_dataframe;
@@ -34,10 +34,6 @@ struct Args {
     /// Python file containing the returns DataFrame
     #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/data/returns.py"))]
     returns_path: String,
-
-    /// CSV destination for the final asset indices and weights
-    #[arg(long, default_value = "output/computed_weights.csv")]
-    output: PathBuf,
 
     /// Number of observations in each lookback window
     #[arg(long, default_value = "30")]
@@ -165,7 +161,7 @@ fn save_portfolio(path: &Path, weights: &[f64], active: &[usize]) -> Result<(), 
         }
         writer.flush()?;
     }
-    file.persist(path)?;
+    file.persist_noclobber(path)?;
     Ok(())
 }
 
@@ -221,9 +217,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let (weights, active) = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
-    assert_eq!(weights.len(), active.len());
-    save_portfolio(&args.output, &weights, &active)
-        .map_err(|error| format!("Could not save {}: {error}", args.output.display()))?;
+    if weights.is_empty() || weights.len() != active.len()
+        || weights.iter().any(|weight| !weight.is_finite() || *weight <= 0.0)
+    {
+        return Err("solver did not return finite, positive weights for the active assets".into());
+    }
+    let timestamp = chrono::Utc::now().format("%y%m%d-%H%M").to_string();
+    fs::create_dir_all("output")?;
+    let run_dir = tempfile::Builder::new()
+        .prefix(&format!("{timestamp}-"))
+        .rand_bytes(4)
+        .tempdir_in("output")?;
+    let output = run_dir.path().join("computed_weights.csv");
+    save_portfolio(&output, &weights, &active)
+        .map_err(|error| format!("Could not save {}: {error}", output.display()))?;
+    let _ = run_dir.keep();
+    println!("Saved weights to {}", output.display());
     for (w, a) in weights.iter().zip(active.iter()) {
 	println!("Weight: {:.6}, Asset: {}", w, a);
     } 

@@ -24,11 +24,22 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, usi
             ));
         }
 
-        let returns = dataframe
+        let returns: Matrix = dataframe
             .call_method1("to_numpy", ("float64",))?
             .call_method1("ravel", ("F",))?
             .extract()?;
-	
+
+        for (asset, history) in returns.chunks_exact(rows).enumerate() {
+            if let Some(row) = history.iter().position(|value| !value.is_finite()) {
+                return Err(PyValueError::new_err(format!(
+                    "nonfinite return for asset {asset} at row {row}"
+                )));
+            }
+            if history.iter().all(|value| *value == history[0]) {
+                return Err(PyValueError::new_err(format!("asset {asset} has zero return variance")));
+            }
+        }
+
         Ok((returns, rows, columns))
     })
 }

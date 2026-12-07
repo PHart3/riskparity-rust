@@ -23,8 +23,11 @@ pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymM
     
     let mut risk : SymMatrix = Vec::with_capacity((dim_asset * (dim_asset + 1)) / 2);
     let (gram, trace_gram) = matrix_gram_trace(returns, n_obs);
-    if !(trace_gram.is_finite() && trace_gram > 0.0) {
-	bail!("risk_matrix: trace of Gram matrix is not positive and finite");
+    if !trace_gram.is_finite() {
+	bail!("risk_matrix: nonfinite trace of Gram matrix");
+    }
+    if trace_gram == 0.0 {
+	bail!("risk_matrix: zero variance in the return window");
     }
     let gram_frob = frob_normsqd_sym(&gram, dim_asset);
     let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
@@ -57,7 +60,14 @@ pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymM
 	    risk.push(scale_c * (gram[idx] / obs));
 	    idx += 1;
 	}
-	risk.push(scale_c * (gram[idx] / obs) + alph);
+	let variance = scale_c * (gram[idx] / obs) + alph;
+	if !variance.is_finite() {
+	    bail!("risk_matrix: nonfinite variance at covariance diagonal {i}");
+	}
+	if variance <= 0.0 {
+	    bail!("risk_matrix: zero variance at covariance diagonal {i}");
+	}
+	risk.push(variance);
 	idx += 1;
     }
     Ok(risk)

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["now"] }
 csv = "1.4.0"
 tempfile = "3.27.0"
 candle-core = "0.11.1"
