@@ -48,6 +48,12 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec
                 "returns DataFrame must have at least one asset column",
             ));
         }
+        let returns_index = dataframe.getattr("index")?;
+        if !returns_index.getattr("is_unique")?.is_truthy()? {
+            return Err(PyValueError::new_err(
+                "returns DataFrame index contains duplicate timestamps",
+            ));
+        }
 
         let returns: Matrix = dataframe
             .call_method1("to_numpy", ("float64",))?
@@ -72,10 +78,13 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec
         let rf = data.get_item("rf")?;
         let rf = if rf.is_instance(&py.import("pandas")?.getattr("Series")?)? {
             let rf = rf.call_method("sort_index", (), Some(&sort_options))?;
-            if !rf.getattr("index")?
-                .call_method1("equals", (dataframe.getattr("index")?,))?
-                .is_truthy()?
-            {
+            let rf_index = rf.getattr("index")?;
+            if !rf_index.getattr("is_unique")?.is_truthy()? {
+                return Err(PyValueError::new_err(
+                    "risk-free rate Series index contains duplicate timestamps",
+                ));
+            }
+            if !rf_index.call_method1("equals", (returns_index,))?.is_truthy()? {
                 return Err(PyValueError::new_err(
                     "risk-free rate Series index must match the returns index"));
             }

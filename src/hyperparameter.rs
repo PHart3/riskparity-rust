@@ -160,6 +160,9 @@ fn sharpe_nn(returns: &Matrix, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NN
 	mean_return += delta / ((t + 1) as f64);
 	mean_variance += delta * (excess_return - mean_return);
     }
-    let std_dev = (mean_variance / (VALIDATION_WINDOW as f64)).sqrt();
-    Ok(mean_return / std_dev)
+    let variance = mean_variance / VALIDATION_WINDOW as f64;
+    if !variance.is_finite() || variance <= 0.0 {
+        bail!("sharpe_nn: validation excess-return variance must be finite and positive");
+    }
+    Ok(mean_return / variance.sqrt())
 }

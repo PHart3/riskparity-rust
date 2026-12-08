@@ -1,6 +1,7 @@
 # Place the returns DataFrame in this file with rows the time periods and columns the assets.
-# Use a pandas DatetimeIndex for the time periods.
+# Use a pandas DatetimeIndex with unique timestamps.
 # Also include a variable for the daily risk-free rate, which can be a float or a pandas Series.
+# A risk-free rate Series must have the same timestamps as the returns DataFrame.
 
 import pandas as pd
 
