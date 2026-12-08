@@ -1,17 +1,42 @@
 // a helper for loading the returns DataFrame
+// as well as a data structure for risk-free rates
 
 use pyo3::{exceptions::PyValueError, types::IntoPyDict, prelude::*};
 use crate::lin_alg::core::Matrix;
 
+// daily (non-annualized) risk-free rates may be supplied as either a single value or a vector of values
+// if the latter, the vector must have the same length and order as the returns DataFrame
+use crate::lin_alg::core::Vector;
+pub(crate) enum RiskFreeRate {
+    Constant(f64),
+    Daily(Vector),
+}
+impl RiskFreeRate {
+    pub(crate) fn at(&self, t: usize) -> f64 {
+        match self {
+            Self::Constant(r) => *r,
+            Self::Daily(r) => r[t],
+        }
+    }
+    pub(crate) fn slice_from(&self, start: usize) -> Self {
+        match self {
+            Self::Constant(r) => Self::Constant(*r),
+            Self::Daily(r) => Self::Daily(r[start..].to_vec()),
+        }
+    }
+}
+
 // loads the `returns` DataFrame as a column-major matrix with its row count and asset labels
-pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec<String>)> {
+// also returns the risk-free rate, which may be a single value or a vector of values
+pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec<String>, RiskFreeRate)> {
     Python::with_gil(|py| {
-	// retrieve the returns DataFrame while enforcing reverse chronological order
-        let dataframe = py
-            .import("runpy")?
-            .call_method1("run_path", (path,))?
+        let data = py.import("runpy")?.call_method1("run_path", (path,))?;
+        // retrieve the returns DataFrame while enforcing reverse chronological order
+        let sort_options = [("ascending", false)].into_py_dict(py)?;
+        sort_options.set_item("kind", "stable")?;
+        let dataframe = data
             .get_item("returns")?
-	    .call_method("sort_index", (), Some(&[("ascending", false)].into_py_dict(py)?))?;
+            .call_method("sort_index", (), Some(&sort_options))?;
         let (rows, columns): (usize, usize) = dataframe.getattr("shape")?.extract()?;
         if rows < 2 {
             return Err(PyValueError::new_err(
@@ -43,6 +68,32 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec
         let tickers = dataframe.getattr("columns")?.try_iter()?
             .map(|label| Ok(label?.str()?.to_str()?.to_owned()))
             .collect::<PyResult<Vec<_>>>()?;
-        Ok((returns, rows, tickers))
+
+        let rf = data.get_item("rf")?;
+        let rf = if rf.is_instance(&py.import("pandas")?.getattr("Series")?)? {
+            let rf = rf.call_method("sort_index", (), Some(&sort_options))?;
+            if !rf.getattr("index")?
+                .call_method1("equals", (dataframe.getattr("index")?,))?
+                .is_truthy()?
+            {
+                return Err(PyValueError::new_err(
+                    "risk-free rate Series index must match the returns index"));
+            }
+            let rates: Vector = rf
+                .call_method1("to_numpy", ("float64",))?
+                .extract()?;
+            if rates.iter().any(|rate| !rate.is_finite()) {
+                return Err(PyValueError::new_err(
+                    "risk-free rates must be finite for every time index"));
+            }
+            RiskFreeRate::Daily(rates)
+        } else {
+            let rate: f64 = rf.extract()?;
+            if !rate.is_finite() {
+                return Err(PyValueError::new_err("risk-free rate must be finite"));
+            }
+            RiskFreeRate::Constant(rate)
+        };
+        Ok((returns, rows, tickers, rf))
     })
 }

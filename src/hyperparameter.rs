@@ -2,6 +2,7 @@
 // recall that the returns matrix is stored in reverse chronological order, i.e., the most recent returns are at the top
 
 use crate::ccd::ccd_riskparity;
+use crate::data::RiskFreeRate;
 use crate::lin_alg::core::{Matrix, SymMatrix, Vector};
 use crate::neural::{ActivationFn, NNParams, budget_nn, leaky_relu};
 use crate::riskparity::{lambda_reg_upper_bound, risk_matrix, risk_par_drl_train};
@@ -23,7 +24,7 @@ const SAMPLE_COUNT: usize = 100;
 const SHARPE_TRIALS: usize = 20;
 
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
-pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize)
+pub(crate) fn hyperparam_optimize(returns: &Matrix, rf: &RiskFreeRate, rows: usize, n_assets: usize)
 				  -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
     if rows < VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING {
 	return Err(format!("not enough historical returns for hyperparameter optimization: need at least {} rows, got {}", VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, rows).into());
@@ -77,7 +78,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 		// we average over multiple trials to reduce dependence on the random initialization of the neural network weights
 		let mut score = 0.0;
 		for _ in 0..SHARPE_TRIALS {
-		    score += sharpe_nn(returns, &gamma_v, &params, lambda_reg)?;
+		    score += sharpe_nn(returns, rf, &gamma_v, &params, lambda_reg)?;
 		}
 		if !score.is_finite() {
 		    bail!("Sharpe ratio must be finite");
@@ -112,7 +113,7 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rows: usize, n_assets: usize
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
-fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
+fn sharpe_nn(returns: &Matrix, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
     let total_obs = nn_params.total_obs;
     let n_assets = returns.len() / total_obs;
     let layers: Vec<_> = nn_params.hidden_widths.iter().map(|&width| (width, leaky_relu as ActivationFn)).collect();
@@ -121,11 +122,13 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
     let returns_clipped : Matrix = returns.iter().enumerate()
 	.filter_map(|(i, &r)| (i % total_obs >= VALIDATION_WINDOW).then_some(r)).collect();
     let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
+    // also clip the risk-free rate
+    let rf_clipped = rf.slice_from(VALIDATION_WINDOW);
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
     let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..nn_params.clone() };
     let (network, gamma_learned) =
-	risk_par_drl_train(&returns_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
+	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
@@ -152,10 +155,10 @@ fn sharpe_nn(returns: &Matrix, gamma: &Vector, nn_params: &NNParams, lambda_reg:
 	weights.iter_mut().for_each(|w| *w /= scale);
 
 	// use Welford's method to compute the mean and variance
-	let expected_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs + t]).sum();
-	let delta = expected_return - mean_return;
+	let excess_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs + t]).sum::<f64>() - rf.at(t);
+	let delta = excess_return - mean_return;
 	mean_return += delta / ((t + 1) as f64);
-	mean_variance += delta * (expected_return - mean_return);
+	mean_variance += delta * (excess_return - mean_return);
     }
     let std_dev = (mean_variance / (VALIDATION_WINDOW as f64)).sqrt();
     Ok(mean_return / std_dev)

@@ -173,10 +173,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         matches.value_source(name) == Some(ValueSource::CommandLine)
     });
     let saved_path = Path::new(&args.returns_path).with_extension("hyperparameters.csv");
-    let (returns, rows, tickers) = returns_from_dataframe(&args.returns_path)?;
+    let (returns, rows, tickers, rf) = returns_from_dataframe(&args.returns_path)?;
     let n_assets = tickers.len();
     let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
-        let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, rows, n_assets)?;
+        let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, &rf, rows, n_assets)?;
         save_hyperparameters(&saved_path, gamma_init, &params, lambda_reg)
             .map_err(|error| format!("Could not save {}: {error}", saved_path.display()))?;
         eprintln!("Saved hyperparameters to {}", saved_path.display());
@@ -217,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("  {name} = {value}");
     }
 
-    let (weights, active) = riskpar_portfolio(&returns, &gamma, &params, lambda_reg)?;
+    let (weights, active) = riskpar_portfolio(&returns, &rf, &gamma, &params, lambda_reg)?;
     if weights.is_empty() || weights.len() != active.len()
         || weights.iter().any(|weight| !weight.is_finite() || *weight <= 0.0)
     {
