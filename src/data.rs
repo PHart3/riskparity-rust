@@ -34,24 +34,25 @@ pub(crate) struct Returns {
 
 // loads the opening and closing returns DataFrames as column-major matrices with shared row count and asset labels
 // also returns the risk-free rate, which may be a single value or a vector of values
-pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Returns, usize, Vec<String>, RiskFreeRate)> {
+pub(crate) fn returns_from_dataframe(path: &str, min_rows: u128) -> PyResult<(Returns, usize, Vec<String>, RiskFreeRate)> {
     Python::with_gil(|py| {
         let data = py.import("runpy")?.call_method1("run_path", (path,))?;
+        let open = data.get_item("returns_open")?;
+        let close = data.get_item("returns_close")?;
+        let (rows, columns): (usize, usize) = open.getattr("shape")?.extract()?;
+        let (close_rows, _): (usize, usize) = close.getattr("shape")?.extract()?;
+        for (session, count) in [("opening", rows), ("closing", close_rows)] {
+            if (count as u128) < min_rows {
+                return Err(PyValueError::new_err(format!(
+                    "the {session} returns DataFrame needs at least {min_rows} rows, got {count}"
+                )));
+            }
+        }
         // retrieve the returns DataFrames while enforcing reverse chronological order
         let sort_options = [("ascending", false)].into_py_dict(py)?;
         sort_options.set_item("kind", "stable")?;
-        let open = data
-            .get_item("returns_open")?
-            .call_method("sort_index", (), Some(&sort_options))?;
-        let close = data
-            .get_item("returns_close")?
-            .call_method("sort_index", (), Some(&sort_options))?;
-        let (rows, columns): (usize, usize) = open.getattr("shape")?.extract()?;
-        if rows < 2 {
-            return Err(PyValueError::new_err(
-                "returns DataFrame must have at least two rows",
-            ));
-        }
+        let open = open.call_method("sort_index", (), Some(&sort_options))?;
+        let close = close.call_method("sort_index", (), Some(&sort_options))?;
         if columns == 0 {
             return Err(PyValueError::new_err(
                 "returns DataFrame must have at least one asset column",

@@ -13,7 +13,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, parser::ValueSource};
 use crate::data::returns_from_dataframe;
 use crate::hyperparameter::hyperparam_optimize;
 use crate::neural::NNParams;
-use crate::riskparity::riskpar_portfolio;
+use crate::riskparity::{PORTFOLIO_TRAINING_START, riskpar_portfolio};
 
 const HYPERPARAMETER_NAMES: [&str; 9] = [
     "window_size", "train_steps", "lr_theta", "lr_gamma", "decay", "decay_period",
@@ -29,6 +29,8 @@ const HYPERPARAMETER_NAMES: [&str; 9] = [
 /// A regular run loads those saved settings if the CSV exists. If the CSV is
 /// missing or you pass a training option such as --train-steps, the run uses
 /// the training options you supply and the defaults shown below for the rest.
+/// Each returns DataFrame needs at least the selected window size plus three
+/// rows for a regular run (33 rows with the default window size).
 #[derive(Parser)]
 struct Args {
     /// Python file containing the returns DataFrame
@@ -173,29 +175,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         matches.value_source(name) == Some(ValueSource::CommandLine)
     });
     let saved_path = Path::new(&args.returns_path).with_extension("hyperparameters.csv");
-    let (returns, rows, tickers, rf) = returns_from_dataframe(&args.returns_path)?;
+    let saved_args = if args.search_hyperparameters || has_manual_settings {
+        None
+    } else {
+        load_hyperparameters(&saved_path)
+            .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
+    };
+    let training_args = saved_args.as_ref().unwrap_or(&args);
+    let window_size = training_args.window_size.get();
+    let min_rows = if args.search_hyperparameters {
+        2
+    } else {
+        window_size as u128 + PORTFOLIO_TRAINING_START as u128 + 1
+    };
+    let (returns, rows, tickers, rf) = returns_from_dataframe(&args.returns_path, min_rows)?;
     let n_assets = tickers.len();
     let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
         let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, &rf, rows, n_assets)?;
         save_hyperparameters(&saved_path, gamma_init, &params, lambda_reg)
             .map_err(|error| format!("Could not save {}: {error}", saved_path.display()))?;
-        eprintln!("Saved hyperparameters to {}", saved_path.display());
+        println!("Saved hyperparameters to {}", saved_path.display());
         (gamma_init, params, lambda_reg)
     } else {
-        let saved_args = if has_manual_settings {
-            None
-        } else {
-            load_hyperparameters(&saved_path)
-                .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
-        };
-        let training_args = saved_args.as_ref().unwrap_or(&args);
-        let window_size = training_args.window_size.get();
-        if window_size >= rows {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("--window-size must be less than the number of returns rows ({rows})"),
-            ).into());
-        }
         let params = NNParams::new(
             window_size,
             rows,

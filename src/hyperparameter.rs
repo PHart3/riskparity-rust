@@ -135,8 +135,8 @@ fn sharpe_nn(returns: &Returns, rf: &RiskFreeRate, gamma: &Vector, nn_params: &N
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
     let training_params = NNParams { total_obs: total_obs - clip_start, ..nn_params.clone() };
     let (network, gamma_learned) =
-	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, 2,
-			   n_assets, &layers, gamma, &training_params, lambda_reg)?;
+	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, n_assets,
+			   &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
