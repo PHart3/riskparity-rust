@@ -57,7 +57,7 @@ impl BudgetNN {
         for (i, &(out_dim, activation)) in layers.iter().enumerate() {
 	    if out_dim > max_elements || dim.checked_mul(out_dim).is_none_or(|size| size > max_elements)
             {
-		bail!("hidden layer dimensions {dim} x {out_dim} exceed the tensor size limit");
+		bail!("hidden layer dimensions {out_dim} x {dim} exceed the tensor size limit");
             }
             let layer = linear(dim, out_dim, vb.pp(format!("hidden_{i}")))?;
             hidden.push((layer, activation));
@@ -66,7 +66,7 @@ impl BudgetNN {
 
 	if n_assets > max_elements || dim.checked_mul(n_assets).is_none_or(|size| size > max_elements)
 	{
-	    bail!("output layer dimensions {dim} x {n_assets} exceed the tensor size limit");
+	    bail!("output layer dimensions {n_assets} x {dim} exceed the tensor size limit");
 	}
 	let output = linear(dim, n_assets, vb.pp("output"))?;
 
