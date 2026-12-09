@@ -1,6 +1,6 @@
 // feedforward neural networks for budget allocation
 
-use candle_core::{Result, Tensor};
+use candle_core::{Result, Tensor, bail};
 use candle_nn::{linear, ops, Linear, Module, VarBuilder};
 
 pub(crate) type ActivationFn = fn(&Tensor) -> Result<Tensor>;
@@ -51,13 +51,24 @@ impl BudgetNN {
         let mut hidden = Vec::with_capacity(layers.len());
         let mut dim = input_dim;
 
+	// the maximum number of elements that can be stored in a tensor
+	let max_elements = isize::MAX as usize / vb.dtype().size_in_bytes();
+
         for (i, &(out_dim, activation)) in layers.iter().enumerate() {
+	    if out_dim > max_elements || dim.checked_mul(out_dim).is_none_or(|size| size > max_elements)
+            {
+		bail!("hidden layer dimensions {dim} x {out_dim} exceed the tensor size limit");
+            }
             let layer = linear(dim, out_dim, vb.pp(format!("hidden_{i}")))?;
             hidden.push((layer, activation));
             dim = out_dim;
         }
 
-        let output = linear(dim, n_assets, vb.pp("output"))?;
+	if n_assets > max_elements || dim.checked_mul(n_assets).is_none_or(|size| size > max_elements)
+	{
+	    bail!("output layer dimensions {dim} x {n_assets} exceed the tensor size limit");
+	}
+	let output = linear(dim, n_assets, vb.pp("output"))?;
 
         Ok(Self { hidden, output })
     }
