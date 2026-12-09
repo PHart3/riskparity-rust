@@ -10,14 +10,14 @@ import pandas as pd
 returns_open = pd.DataFrame({
     "asset_a": [0.010, -0.006, 0.004, -0.002] * 8,
     "asset_b": [-0.003, 0.007, 0.002, -0.005] * 8,
-}, index=pd.bdate_range("2025-01-01", periods=32))
+}, index=pd.bdate_range("2025-01-01", periods=33))
 
 # currently a dummy placeholder for returns data
 # this is where the actual closing returns data should be placed
 returns_close = pd.DataFrame({
     "asset_a": [0.010, -0.006, 0.004, -0.002] * 8,
     "asset_b": [-0.003, 0.007, 0.002, -0.005] * 8,
-}, index=pd.bdate_range("2025-01-01", periods=32))
+}, index=pd.bdate_range("2025-01-01", periods=33))
 
 # encoding for the daily risk-free rate(s)
 RiskFreeRate = float | pd.Series
