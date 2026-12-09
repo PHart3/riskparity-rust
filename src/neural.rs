@@ -69,7 +69,7 @@ pub(crate) fn budget_nn(network: &BudgetNN, returns: &Tensor, t: usize) -> Resul
         x = activation(&layer.forward(&x)?)?;
     }
     let logits = network.output.forward(&x)?.squeeze(0)?;
-    // we return a convex combination of the logits and the uniform distribution to avoid underflow issues
+    // we return a convex combination of the softmax logits and the uniform distribution to avoid underflow issues
     let n = logits.dim(0)? as f64;
     let eps = 1e-8_f64.min(0.5 / n);
     ops::softmax(&logits, 0)?.affine(1.0 - n * eps, eps)
