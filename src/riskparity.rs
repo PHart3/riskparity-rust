@@ -220,18 +220,22 @@ pub(crate) fn risk_par_drl_train(returns: &Returns, rf: &RiskFreeRate, returns_t
         bail!("lambda_reg must satisfy 0 < lambda_reg < 1 / (2 * lr_theta) (upper bound here is {upper_bound})");
     }
 
-    // initialize the budget neural network and the gamma parameter
-    let theta = VarMap::new();
-    let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
     let n_obs = nn_params.total_obs;
     let time_steps = nn_params.time_steps();
-    if time_steps < 2 {
-	bail!("must have at least 2 time steps for training");
+    // we will need at least two observations to get nonzero variance
+    if time_steps <= loop_start {
+        let window_size = nn_params.window_size;
+        let min_rows = window_size + loop_start + 1;
+        bail!("not enough returns rows for a {window_size}-row lookback: need at least {min_rows}, got {n_obs}");
     }
     let train_steps = nn_params.train_steps;
     if train_steps == 0 {
 	bail!("must have at least 1 training step");
     }
+    
+    // initialize the budget neural network and the gamma parameter
+    let theta = VarMap::new();
+    let vb = VarBuilder::from_varmap(&theta, DType::F64, &Device::Cpu);
     let network = BudgetNN::new(n_assets, n_assets, layers, vb)?;
     let gamma = Var::from_slice(gamma_params, n_assets, &Device::Cpu)?;
 
