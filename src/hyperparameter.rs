@@ -26,14 +26,16 @@ const SHARPE_TRIALS: usize = 20;
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
 pub(crate) fn hyperparam_optimize(returns: &Returns, rf: &RiskFreeRate, rows: usize, n_assets: usize)
 				  -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
-    if rows < VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING {
-	return Err(format!("not enough historical returns for hyperparameter optimization: need at least {} rows, got {}", VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, rows).into());
+    // we add 1 to the validation window because we need to compute the realized opening return right after the validation window
+    if rows < VALIDATION_WINDOW + 1 + MIN_LOOKBACK + MIN_TRAINING {
+	return Err(format!("not enough historical returns for hyperparameter optimization: need at least {} rows, got {}",
+			   VALIDATION_WINDOW + 1 + MIN_LOOKBACK + MIN_TRAINING, rows).into());
     }	
     // we perform the random grid search for each number of hidden layers (1, 2, or 3)
     let mut best_score = f64::NEG_INFINITY;
     let mut best_hyperparams = vec![];
     for n_layers in 1..=3 {
-	let window_size = Uniform::new_inclusive(MIN_LOOKBACK, rows - VALIDATION_WINDOW - MIN_TRAINING)?;
+	let window_size = Uniform::new_inclusive(MIN_LOOKBACK, rows - VALIDATION_WINDOW - 1 - MIN_TRAINING)?;
 	// hyperparameter ranges
 	// Bracket the CLI defaults, with wider ranges for the two learning rates.
 	let gamma_init = 0.25..0.75;
@@ -119,18 +121,19 @@ fn sharpe_nn(returns: &Returns, rf: &RiskFreeRate, gamma: &Vector, nn_params: &N
     let layers: Vec<_> = nn_params.hidden_widths.iter().map(|&width| (width, leaky_relu as ActivationFn)).collect();
 
     // clip the returns to the validation window
+    let clip_start = VALIDATION_WINDOW + 1;
     let clip = |mat: &Matrix| -> Matrix {
 	mat.iter().enumerate()
-	    .filter_map(|(i, &v)| (i % total_obs >= VALIDATION_WINDOW).then_some(v))
+	    .filter_map(|(i, &v)| (i % total_obs >= clip_start).then_some(v))
 	    .collect()
     };
     let returns_clipped = Returns { open: clip(&returns.open), close: clip(&returns.close) };
-    let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped.close, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
+    let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped.close, (n_assets, total_obs - clip_start), &Device::Cpu)?.t()?;
     // also clip the risk-free rate
-    let rf_clipped = rf.slice_from(VALIDATION_WINDOW);
+    let rf_clipped = rf.slice_from(clip_start);
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
-    let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..nn_params.clone() };
+    let training_params = NNParams { total_obs: total_obs - clip_start, ..nn_params.clone() };
     let (network, gamma_learned) =
 	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, 2,
 			   n_assets, &layers, gamma, &training_params, lambda_reg)?;
