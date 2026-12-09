@@ -16,11 +16,12 @@ pub(crate) const PORTFOLIO_TRAINING_START: usize = 2;
 #[inline]
 pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymMatrix> {
     let n_obs = returns.len() / dim_asset;
+    let obs = n_obs as f64;
 
     // Use the uncentered return when the window contains only one observation.
     if n_obs > 1 {
 	for col in returns.chunks_exact_mut(n_obs) {
-	    let mean = col.iter().sum::<f64>() / n_obs as f64;
+	    let mean = col.iter().sum::<f64>() / obs;
 	    col.iter_mut().for_each(|v| *v -= mean);
 	}
     }
@@ -34,7 +35,8 @@ pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymM
 	bail!("risk_matrix: zero variance in the return window");
     }
     let gram_frob = frob_normsqd_sym(&gram, dim_asset);
-    let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / (n_obs.pow(2) as f64);
+    let obs_squared = obs * obs;
+    let delta = (gram_frob - trace_gram.powi(2) / (dim_asset as f64)) / obs_squared;
     if !(delta.is_finite()) {
 	bail!("risk_matrix: delta is not finite");
     }
@@ -42,12 +44,12 @@ pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymM
 	let norm_sqd: f64 = returns.chunks_exact(n_obs).map(|ret| ret[t].powi(2)).sum();
         norm_sqd.powi(2)
     }).sum();
-    let beta = quart_sum / (n_obs.pow(2) as f64) - gram_frob / (n_obs.pow(3) as f64);
+    let beta = quart_sum / obs_squared - gram_frob / (obs_squared * obs);
     // With one observation, use the scaled identity to keep the risk matrix positive definite.
     if !(beta.is_finite()) {
 	bail!("risk_matrix: beta is not finite");
     }
-    let cov_frob = gram_frob / (n_obs as f64).powi(2);
+    let cov_frob = gram_frob / obs_squared;
     let eta_cov = if n_obs == 1 || delta <= f64::EPSILON * cov_frob {
 	1.0
     } else {
@@ -57,7 +59,6 @@ pub(crate) fn risk_matrix(returns: &mut Matrix, dim_asset: usize) -> Result<SymM
     let tr_avg_scaled = trace_gram / ((n_obs * dim_asset) as f64);
     let alph = eta_cov * tr_avg_scaled;
     
-    let obs = n_obs as f64;
     let mut idx = 0;
     for i in 0..dim_asset {
 	for _ in 0..i {
