@@ -1,10 +1,10 @@
-// a helper for loading the returns DataFrame
+// a helper for loading the returns DataFrames
 // as well as a data structure for risk-free rates
 
 use pyo3::{exceptions::PyValueError, types::IntoPyDict, prelude::*};
 use crate::lin_alg::core::Matrix;
 
-// daily (non-annualized) risk-free rates may be supplied as either a single value or a vector of values
+// daily (non-annualized) opening risk-free rates may be supplied as either a single value or a vector of values
 // if the latter, the vector must have the same length and order as the returns DataFrame
 use crate::lin_alg::core::Vector;
 pub(crate) enum RiskFreeRate {
@@ -26,18 +26,27 @@ impl RiskFreeRate {
     }
 }
 
-// loads the `returns` DataFrame as a column-major matrix with its row count and asset labels
+// a simple struct for returns data
+pub(crate) struct Returns {
+    pub(crate) open: Matrix,
+    pub(crate) close: Matrix,
+}
+
+// loads the opening and closing returns DataFrames as column-major matrices with shared row count and asset labels
 // also returns the risk-free rate, which may be a single value or a vector of values
-pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec<String>, RiskFreeRate)> {
+pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Returns, usize, Vec<String>, RiskFreeRate)> {
     Python::with_gil(|py| {
         let data = py.import("runpy")?.call_method1("run_path", (path,))?;
-        // retrieve the returns DataFrame while enforcing reverse chronological order
+        // retrieve the returns DataFrames while enforcing reverse chronological order
         let sort_options = [("ascending", false)].into_py_dict(py)?;
         sort_options.set_item("kind", "stable")?;
-        let dataframe = data
-            .get_item("returns")?
+        let open = data
+            .get_item("returns_open")?
             .call_method("sort_index", (), Some(&sort_options))?;
-        let (rows, columns): (usize, usize) = dataframe.getattr("shape")?.extract()?;
+        let close = data
+            .get_item("returns_close")?
+            .call_method("sort_index", (), Some(&sort_options))?;
+        let (rows, columns): (usize, usize) = open.getattr("shape")?.extract()?;
         if rows < 2 {
             return Err(PyValueError::new_err(
                 "returns DataFrame must have at least two rows",
@@ -48,30 +57,51 @@ pub(crate) fn returns_from_dataframe(path: &str) -> PyResult<(Matrix, usize, Vec
                 "returns DataFrame must have at least one asset column",
             ));
         }
-        let returns_index = dataframe.getattr("index")?;
+        let returns_index = open.getattr("index")?;
         if !returns_index.getattr("is_unique")?.is_truthy()? {
             return Err(PyValueError::new_err(
                 "returns DataFrame index contains duplicate timestamps",
             ));
         }
 
-        let returns: Matrix = dataframe
-            .call_method1("to_numpy", ("float64",))?
-            .call_method1("ravel", ("F",))?
-            .extract()?;
-
-        for (asset, history) in returns.chunks_exact(rows).enumerate() {
-            if let Some(row) = history.iter().position(|value| !value.is_finite()) {
-                return Err(PyValueError::new_err(format!(
-                    "nonfinite return for asset {asset} at row {row}"
-                )));
-            }
-            if history.iter().all(|value| *value == history[0]) {
-                return Err(PyValueError::new_err(format!("asset {asset} has zero return variance")));
-            }
+        if !returns_index.call_method1("equals", (close.getattr("index")?,))?.is_truthy()? {
+            return Err(PyValueError::new_err(
+                "opening and closing returns DataFrames must have matching timestamps",
+            ));
+        }
+        let asset_labels = open.getattr("columns")?;
+        if !asset_labels.call_method1("equals", (close.getattr("columns")?,))?.is_truthy()? {
+            return Err(PyValueError::new_err(
+                "opening and closing returns DataFrames must have the same asset columns in the same order",
+            ));
         }
 
-        let tickers = dataframe.getattr("columns")?.try_iter()?
+        let read_matrix = |frame: &Bound<'_, PyAny>, session: &str| -> PyResult<Matrix> {
+            let returns: Matrix = frame
+                .call_method1("to_numpy", ("float64",))?
+                .call_method1("ravel", ("F",))?
+                .extract()?;
+
+            for (asset, history) in returns.chunks_exact(rows).enumerate() {
+                if let Some(row) = history.iter().position(|value| !value.is_finite()) {
+                    return Err(PyValueError::new_err(format!(
+                        "nonfinite {session} return for asset {asset} at row {row}"
+                    )));
+                }
+                if history.iter().all(|value| *value == history[0]) {
+                    return Err(PyValueError::new_err(format!(
+                        "asset {asset} has zero {session} return variance"
+                    )));
+                }
+            }
+            Ok(returns)
+        };
+        let returns = Returns {
+            open: read_matrix(&open, "opening")?,
+            close: read_matrix(&close, "closing")?,
+        };
+
+        let tickers = asset_labels.try_iter()?
             .map(|label| Ok(label?.str()?.to_str()?.to_owned()))
             .collect::<PyResult<Vec<_>>>()?;
 

@@ -2,7 +2,7 @@
 // recall that the returns matrix is stored in reverse chronological order, i.e., the most recent returns are at the top
 
 use crate::ccd::ccd_riskparity;
-use crate::data::RiskFreeRate;
+use crate::data::*;
 use crate::lin_alg::core::{Matrix, SymMatrix, Vector};
 use crate::neural::{ActivationFn, NNParams, budget_nn, leaky_relu};
 use crate::riskparity::{lambda_reg_upper_bound, risk_matrix, risk_par_drl_train};
@@ -16,7 +16,7 @@ const VALIDATION_WINDOW: usize = 252;
 // minimum lookback window size
 const MIN_LOOKBACK: usize = 30;
 // minimum number of training steps
-const MIN_TRAINING: usize = 150;
+const MIN_TRAINING: usize = 151;
 
 // number of hyperparameter configurations to sample
 const SAMPLE_COUNT: usize = 100;
@@ -24,7 +24,7 @@ const SAMPLE_COUNT: usize = 100;
 const SHARPE_TRIALS: usize = 20;
 
 // parallel random grid search over the lookback window, initial gamma, the training settings, and the L2 regularization coefficient
-pub(crate) fn hyperparam_optimize(returns: &Matrix, rf: &RiskFreeRate, rows: usize, n_assets: usize)
+pub(crate) fn hyperparam_optimize(returns: &Returns, rf: &RiskFreeRate, rows: usize, n_assets: usize)
 				  -> std::result::Result<(f64, NNParams, f64), Box<dyn std::error::Error>> {
     if rows < VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING {
 	return Err(format!("not enough historical returns for hyperparameter optimization: need at least {} rows, got {}", VALIDATION_WINDOW + MIN_LOOKBACK + MIN_TRAINING, rows).into());
@@ -113,30 +113,35 @@ pub(crate) fn hyperparam_optimize(returns: &Matrix, rf: &RiskFreeRate, rows: usi
 }
 
 // computes the Sharpe ratio of the risk-parity portfolio at the latest time step using the trained neural network and the given hyperparameters
-fn sharpe_nn(returns: &Matrix, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
+fn sharpe_nn(returns: &Returns, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NNParams, lambda_reg: f64) -> Result<f64> {
     let total_obs = nn_params.total_obs;
-    let n_assets = returns.len() / total_obs;
+    let n_assets = returns.close.len() / total_obs;
     let layers: Vec<_> = nn_params.hidden_widths.iter().map(|&width| (width, leaky_relu as ActivationFn)).collect();
 
     // clip the returns to the validation window
-    let returns_clipped : Matrix = returns.iter().enumerate()
-	.filter_map(|(i, &r)| (i % total_obs >= VALIDATION_WINDOW).then_some(r)).collect();
-    let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
+    let clip = |mat: &Matrix| -> Matrix {
+	mat.iter().enumerate()
+	    .filter_map(|(i, &v)| (i % total_obs >= VALIDATION_WINDOW).then_some(v))
+	    .collect()
+    };
+    let returns_clipped = Returns { open: clip(&returns.open), close: clip(&returns.close) };
+    let returns_clipped_tens : Tensor = Tensor::from_slice(&returns_clipped.close, (n_assets, total_obs - VALIDATION_WINDOW), &Device::Cpu)?.t()?;
     // also clip the risk-free rate
     let rf_clipped = rf.slice_from(VALIDATION_WINDOW);
     
     // find the optimal budget vector and gamma parameter using risk-parity deep reinforcement learning
     let training_params = NNParams { total_obs: total_obs - VALIDATION_WINDOW, ..nn_params.clone() };
     let (network, gamma_learned) =
-	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, 1, n_assets, &layers, gamma, &training_params, lambda_reg)?;
+	risk_par_drl_train(&returns_clipped, &rf_clipped, &returns_clipped_tens, 2,
+			   n_assets, &layers, gamma, &training_params, lambda_reg)?;
 
     // perform out-of-sample validation of the learned network using daily updates across the validation window
     // we compute the average return across all daily updates and then the average variance across all daily updates
     // we return the ratio of the former to the square root of the latter, i.e., the Sharpe ratio
-    let returns_tens : Tensor = Tensor::from_slice(returns, (n_assets, total_obs), &Device::Cpu)?.t()?;
+    let returns_tens : Tensor = Tensor::from_slice(&returns.close, (n_assets, total_obs), &Device::Cpu)?.t()?;
     let (mut mean_return, mut mean_variance) = (0.0, 0.0);
     for t in 0..VALIDATION_WINDOW {
-	let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, t + 1)?.to_vec1::<f64>()?).into_iter().enumerate()
+	let (active, budget) : (Vec<usize>, Vector) = (budget_nn(&network, &returns_tens, t + 2)?.to_vec1::<f64>()?).into_iter().enumerate()
 	    .filter_map(|(n, b)| (gamma_learned.i(n).ok()?.to_scalar::<f64>().ok()? >= 0.5).then_some((n, b))).unzip();
 	if active.is_empty() {
 	    bail!("sharpe_nn: no assets meet the final budget threshold");
@@ -146,7 +151,7 @@ fn sharpe_nn(returns: &Matrix, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NN
 	let mut returns_active: Matrix = Vec::with_capacity(active.len() * (total_obs - t - 1));
 	for i in &active {
 	    // use same lookback window
-	    returns_active.extend_from_slice(&returns[i * total_obs + t + 1..i * total_obs + t + 1 + nn_params.window_size]);
+	    returns_active.extend_from_slice(&returns.close[i * total_obs + t + 2..i * total_obs + t + 2 + nn_params.window_size]);
 	}
 	let risk : SymMatrix = risk_matrix(&mut returns_active, active.len())?;
 	// compute the normalized risk-parity portfolio weights using the final budget vector
@@ -155,7 +160,7 @@ fn sharpe_nn(returns: &Matrix, rf: &RiskFreeRate, gamma: &Vector, nn_params: &NN
 	weights.iter_mut().for_each(|w| *w /= scale);
 
 	// use Welford's method to compute the mean and variance
-	let excess_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns[i * total_obs + t]).sum::<f64>() - rf.at(t);
+	let excess_return : f64 = active.iter().zip(&weights).map(|(&i, &w)| w * returns.open[i * total_obs + t]).sum::<f64>() - rf.at(t);
 	let delta = excess_return - mean_return;
 	mean_return += delta / ((t + 1) as f64);
 	mean_variance += delta * (excess_return - mean_return);
