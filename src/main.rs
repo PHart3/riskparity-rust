@@ -175,20 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         matches.value_source(name) == Some(ValueSource::CommandLine)
     });
     let saved_path = Path::new(&args.returns_path).with_extension("hyperparameters.csv");
-    let saved_args = if args.search_hyperparameters || has_manual_settings {
-        None
-    } else {
-        load_hyperparameters(&saved_path)
-            .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
-    };
-    let training_args = saved_args.as_ref().unwrap_or(&args);
-    let window_size = training_args.window_size.get();
-    let min_rows = if args.search_hyperparameters {
-        2
-    } else {
-        window_size as u128 + PORTFOLIO_TRAINING_START as u128 + 1
-    };
-    let (returns, rows, tickers, rf) = returns_from_dataframe(&args.returns_path, min_rows)?;
+    let (returns, rows, tickers, rf) = returns_from_dataframe(&args.returns_path)?;
     let n_assets = tickers.len();
     let (gamma_init, params, lambda_reg) = if args.search_hyperparameters {
         let (gamma_init, params, lambda_reg) = hyperparam_optimize(&returns, &rf, rows, n_assets)?;
@@ -197,6 +184,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Saved hyperparameters to {}", saved_path.display());
         (gamma_init, params, lambda_reg)
     } else {
+        // The returns script may create or update the saved settings.
+        let saved_args = if has_manual_settings {
+            None
+        } else {
+            load_hyperparameters(&saved_path)
+                .map_err(|error| format!("Could not load {}: {error}", saved_path.display()))?
+        };
+        let training_args = saved_args.as_ref().unwrap_or(&args);
+        let window_size = training_args.window_size.get();
+        let min_rows = window_size as u128 + PORTFOLIO_TRAINING_START as u128 + 1;
+        if (rows as u128) < min_rows {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("returns DataFrames need at least {min_rows} rows for a {window_size}-row lookback, got {rows}"),
+            ).into());
+        }
         let params = NNParams::new(
             window_size,
             rows,
